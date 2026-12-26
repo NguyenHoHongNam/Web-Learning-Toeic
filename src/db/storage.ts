@@ -115,6 +115,7 @@ const DEFAULT_SETTINGS: UserSettings = {
   hideBriefingParts: [],
   autoRotateAccent: true,
   completedLessonIds: [],
+  masteredVocabIds: [],
 };
 
 export function loadUserSettings(): UserSettings {
@@ -135,6 +136,9 @@ export function loadUserSettings(): UserSettings {
         : [],
       completedLessonIds: Array.isArray(parsed.completedLessonIds)
         ? parsed.completedLessonIds
+        : [],
+      masteredVocabIds: Array.isArray(parsed.masteredVocabIds)
+        ? parsed.masteredVocabIds
         : [],
     };
   } catch {

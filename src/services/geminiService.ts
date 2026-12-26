@@ -1023,3 +1023,125 @@ export async function generateGrammarDrillExam(
     onProgress: params.onProgress,
   });
 }
+
+/* ==================== 7. Scrape & Extract Vocabulary from Public URL or Raw Text ==================== */
+
+export async function extractVocabFromRawText(
+  apiKey: string,
+  params: {
+    rawText: string;
+    topicLabel: string;
+    maxItems?: number;
+    onProgress?: (msg: string) => void;
+  }
+): Promise<CoreVocabItem[]> {
+  const cleaned = params.rawText.trim();
+  if (cleaned.length < 15) {
+    throw new Error('Nội dung văn bản quá ngắn để trích xuất từ vựng.');
+  }
+
+  const limit = Math.max(5, Math.min(40, params.maxItems ?? 35));
+  params.onProgress?.(`Gemini AI đang bóc tách tối đa ${limit} từ vựng chuẩn TOEIC từ nội dung...`);
+
+  const ai = createClient(apiKey);
+  const prompt = `Extract up to ${limit} English TOEIC vocabulary words/phrases from the following raw web content or pasted study list.
+Ignore website menus, navigation, ads, footer links, and duplicates.
+For EVERY extracted word, enrich it cleanly if any field is missing:
+- word: clean English headword or business phrase
+- ipa: accurate US IPA transcription (e.g. /ˈstɪp.jə.leɪt/)
+- pos: part of speech (n, v, adj, adv, phr)
+- meaning: concise, accurate Vietnamese business meaning
+- collocation: high-frequency ETS TOEIC collocation
+- example: 1 natural TOEIC business example sentence
+
+RAW CONTENT:
+${cleaned.slice(0, 14000)}`;
+
+  try {
+    const res = await ai.models.generateContent({
+      model: GEMINI_MODEL,
+      contents: prompt,
+      config: {
+        responseMimeType: 'application/json',
+        responseSchema: vocabPackSchema,
+        temperature: 0.2,
+      },
+    });
+
+    const parsed = parseJsonSafe<{
+      items: Omit<CoreVocabItem, 'id' | 'topic' | 'isCustom' | 'createdAt'>[];
+    }>(res.text);
+
+    const now = Date.now();
+    const list = (parsed.items ?? []).map((item, idx) => ({
+      id: `url_v_${now}_${idx}_${Math.random().toString(36).slice(2, 6)}`,
+      word: item.word.trim(),
+      ipa: item.ipa.trim(),
+      pos: item.pos.trim(),
+      meaning: item.meaning.trim(),
+      collocation: item.collocation.trim(),
+      example: item.example.trim(),
+      topic: params.topicLabel.trim() || 'Web Import',
+      isCustom: true,
+      createdAt: now,
+    }));
+
+    if (list.length === 0) {
+      throw new Error('AI không tìm thấy từ vựng tiếng Anh hợp lệ trong nội dung đã cung cấp.');
+    }
+    return list;
+  } catch (err) {
+    throw new Error(formatGeminiError(err));
+  }
+}
+
+export async function scrapeVocabFromUrl(
+  apiKey: string,
+  params: {
+    url: string;
+    topicLabel?: string;
+    onProgress?: (msg: string) => void;
+  }
+): Promise<CoreVocabItem[]> {
+  const rawUrl = params.url.trim();
+  if (!/^https?:\/\/.+/i.test(rawUrl)) {
+    throw new Error('URL không hợp lệ. Vui lòng nhập đường dẫn bắt đầu bằng https:// hoặc http://');
+  }
+
+  params.onProgress?.('Đang tải nội dung trang từ vựng công khai qua r.jina.ai...');
+
+  let text = '';
+  try {
+    const resp = await fetch(`https://r.jina.ai/${rawUrl}`, {
+      headers: { Accept: 'text/plain' },
+    });
+    if (!resp.ok) {
+      throw new Error(
+        `Trang web chặn cào tự động hoặc yêu cầu đăng nhập (HTTP ${resp.status}). Mẹo: hãy mở trang đó trên trình duyệt, bôi đen Ctrl+A / Ctrl+C danh sách từ vựng rồi dán sang tab "Dán văn bản / Copy từ Web"!`
+      );
+    }
+    text = await resp.text();
+  } catch (err) {
+    if (err instanceof Error && err.message.includes('Ctrl+C')) {
+      throw err;
+    }
+    throw new Error(
+      'Không tải được trang web này (chặn CORS / bắt đăng nhập). Hãy copy danh sách từ từ trình duyệt của bạn rồi dán sang tab "Dán văn bản / Copy từ Web"!'
+    );
+  }
+
+  const host = (() => {
+    try {
+      return new URL(rawUrl).hostname.replace(/^www\./, '');
+    } catch {
+      return 'Web Import';
+    }
+  })();
+
+  return extractVocabFromRawText(apiKey, {
+    rawText: text,
+    topicLabel: params.topicLabel?.trim() || `Web: ${host}`,
+    maxItems: 35,
+    onProgress: params.onProgress,
+  });
+}

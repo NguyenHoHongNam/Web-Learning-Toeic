@@ -2,6 +2,7 @@ import React, { useMemo, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
+  ArrowLeft,
   ArrowRight,
   BookOpen,
   Check,
@@ -11,9 +12,11 @@ import {
   Ear,
   Eye,
   EyeOff,
+  Globe,
   GraduationCap,
   Headphones,
   KeyRound,
+  Layers,
   Lightbulb,
   Loader2,
   Plus,
@@ -34,9 +37,11 @@ import {
   PART2_INDIRECT_PATTERNS,
 } from '../data/studyCurriculum';
 import {
+  extractVocabFromRawText,
   generateCustomGrammarLesson,
   generateGrammarDrillExam,
   generateTopicVocabPack,
+  scrapeVocabFromUrl,
 } from '../services/geminiService';
 import { playAudioScript, speakSingleText } from '../utils/ttsEngine';
 
@@ -45,6 +50,8 @@ interface StudyCenterViewProps {
   onOpenApiKeyModal: () => void;
   completedLessonIds: string[];
   onToggleLessonCompleted: (lessonId: string) => void;
+  masteredVocabIds: string[];
+  onToggleVocabMastered: (vocabId: string) => void;
   customLessons: GrammarLesson[];
   onAddCustomLesson: (lesson: GrammarLesson) => Promise<void>;
   onDeleteCustomLesson: (id: string) => Promise<void>;
@@ -58,6 +65,14 @@ interface StudyCenterViewProps {
     meaning: string;
     contextSentence?: string;
   }) => Promise<void>;
+  onSaveBatchToSrs: (
+    entries: {
+      sourcePhrase: string;
+      targetPhrase: string;
+      meaning: string;
+      contextSentence?: string;
+    }[]
+  ) => Promise<number>;
   onStartGeneratedDrill: (exam: ExamSet) => Promise<void>;
   onGoToExams: () => void;
 }
@@ -70,11 +85,15 @@ interface VocabQuizItem {
   correctIdx: number;
 }
 
+const PAGE_SIZE = 25;
+
 export const StudyCenterView: React.FC<StudyCenterViewProps> = ({
   apiKey,
   onOpenApiKeyModal,
   completedLessonIds,
   onToggleLessonCompleted,
+  masteredVocabIds,
+  onToggleVocabMastered,
   customLessons,
   onAddCustomLesson,
   onDeleteCustomLesson,
@@ -83,14 +102,15 @@ export const StudyCenterView: React.FC<StudyCenterViewProps> = ({
   onDeleteCustomVocab,
   savedFlashcards,
   onSaveToSrs,
+  onSaveBatchToSrs,
   onStartGeneratedDrill,
   onGoToExams,
 }) => {
-  const [pillar, setPillar] = useState<StudyPillar>('grammar');
+  const [pillar, setPillar] = useState<StudyPillar>('vocab');
   const [activeLessonIdx, setActiveLessonIdx] = useState(0);
   const [quickAnswers, setQuickAnswers] = useState<Record<string, 'A' | 'B' | 'C' | 'D'>>({});
 
-  // AI Tutor states (Grammar + Vocab)
+  // AI Tutor states
   const [aiBusyMsg, setAiBusyMsg] = useState<string | null>(null);
   const [aiError, setAiError] = useState<string | null>(null);
   const [newLessonTopic, setNewLessonTopic] = useState('');
@@ -98,18 +118,25 @@ export const StudyCenterView: React.FC<StudyCenterViewProps> = ({
 
   // Vocab states
   const [vocabSearch, setVocabSearch] = useState('');
-  const [vocabTopic, setVocabTopic] = useState<string>('Tất cả');
+  const [vocabTopic, setVocabTopic] = useState<string>('Unit 1: Contracts & Legal');
+  const [onlyUnmastered, setOnlyUnmastered] = useState(false);
+  const [vocabPage, setVocabPage] = useState(1);
   const [hideMeaningMode, setHideMeaningMode] = useState(false);
   const [revealedVocabIds, setRevealedVocabIds] = useState<Record<string, boolean>>({});
-  const [newVocabTopic, setNewVocabTopic] = useState('');
-  const [showAiVocabBox, setShowAiVocabBox] = useState(false);
-  const [showCsvImportBox, setShowCsvImportBox] = useState(false);
-  const [csvImportTopic, setCsvImportTopic] = useState('Custom Import');
-  const [csvRawText, setCsvRawText] = useState('');
-  const [importNotice, setImportNotice] = useState<string | null>(null);
+  const [bulkSrsNotice, setBulkSrsNotice] = useState<string | null>(null);
 
-  // Active Vocab Quiz (10 questions in-place!)
+  // Importer / AI generator panels inside Vocab tab
+  const [vocabToolPanel, setVocabToolPanel] = useState<'none' | 'import_web' | 'ai_pack'>('none');
+  const [importSubMode, setImportSubMode] = useState<'paste' | 'url'>('paste');
+  const [importTopicLabel, setImportTopicLabel] = useState('Web / Cá nhân');
+  const [rawImportText, setRawImportText] = useState('');
+  const [scrapeUrlInput, setScrapeUrlInput] = useState('');
+  const [importNotice, setImportNotice] = useState<string | null>(null);
+  const [newVocabTopic, setNewVocabTopic] = useState('');
+
+  // Active Vocab Quiz (Reading & Listening modes!)
   const [vocabQuiz, setVocabQuiz] = useState<VocabQuizItem[] | null>(null);
+  const [vocabQuizMode, setVocabQuizMode] = useState<'reading' | 'listening'>('reading');
   const [vocabQuizIdx, setVocabQuizIdx] = useState(0);
   const [vocabQuizAnswers, setVocabQuizAnswers] = useState<Record<number, number>>({});
 
@@ -129,11 +156,23 @@ export const StudyCenterView: React.FC<StudyCenterViewProps> = ({
     [customVocab]
   );
 
-  const allVocabTopics = useMemo(() => {
-    const set = new Set<string>(['Tất cả']);
-    for (const v of allVocab) set.add(v.topic);
-    return Array.from(set);
-  }, [allVocab]);
+  const masteredSet = useMemo(() => new Set(masteredVocabIds), [masteredVocabIds]);
+
+  const topicStats = useMemo(() => {
+    const map = new Map<string, { total: number; mastered: number }>();
+    for (const v of allVocab) {
+      const cur = map.get(v.topic) ?? { total: 0, mastered: 0 };
+      cur.total += 1;
+      if (masteredSet.has(v.id)) cur.mastered += 1;
+      map.set(v.topic, cur);
+    }
+    return map;
+  }, [allVocab, masteredSet]);
+
+  const allVocabTopics = useMemo(
+    () => ['Tất cả', ...Array.from(topicStats.keys())],
+    [topicStats]
+  );
 
   const savedSourceSet = useMemo(
     () => new Set(savedFlashcards.map((f) => f.sourcePhrase.toLowerCase())),
@@ -141,16 +180,21 @@ export const StudyCenterView: React.FC<StudyCenterViewProps> = ({
   );
 
   const activeLesson = allLessons[activeLessonIdx] ?? allLessons[0];
-  const completedCount = completedLessonIds.filter((id) =>
+  const completedLessonsCount = completedLessonIds.filter((id) =>
     allLessons.some((l) => l.id === id)
   ).length;
-  const progressPct =
-    allLessons.length > 0 ? Math.round((completedCount / allLessons.length) * 100) : 0;
+  const lessonsPct =
+    allLessons.length > 0 ? Math.round((completedLessonsCount / allLessons.length) * 100) : 0;
+
+  const masteredTotalCount = allVocab.filter((v) => masteredSet.has(v.id)).length;
+  const vocabMasteredPct =
+    allVocab.length > 0 ? Math.round((masteredTotalCount / allVocab.length) * 100) : 0;
 
   const filteredVocab = useMemo(() => {
     const q = vocabSearch.trim().toLowerCase();
     return allVocab.filter((item) => {
       if (vocabTopic !== 'Tất cả' && item.topic !== vocabTopic) return false;
+      if (onlyUnmastered && masteredSet.has(item.id)) return false;
       if (!q) return true;
       return (
         item.word.toLowerCase().includes(q) ||
@@ -158,7 +202,16 @@ export const StudyCenterView: React.FC<StudyCenterViewProps> = ({
         item.collocation.toLowerCase().includes(q)
       );
     });
-  }, [allVocab, vocabSearch, vocabTopic]);
+  }, [allVocab, vocabSearch, vocabTopic, onlyUnmastered, masteredSet]);
+
+  const totalPages = Math.max(1, Math.ceil(filteredVocab.length / PAGE_SIZE));
+  const safePage = Math.min(vocabPage, totalPages);
+  const paginatedVocab = useMemo(() => {
+    const start = (safePage - 1) * PAGE_SIZE;
+    return filteredVocab.slice(start, start + PAGE_SIZE);
+  }, [filteredVocab, safePage]);
+
+  const currentTopicIndex = allVocabTopics.indexOf(vocabTopic);
 
   const filteredPart1Phrases = useMemo(() => {
     return PART1_KEY_PHRASES.filter((p) => {
@@ -177,11 +230,29 @@ export const StudyCenterView: React.FC<StudyCenterViewProps> = ({
     });
   };
 
-  /* ==================== AI Tutor Handlers ==================== */
+  const handlePushUnitToSrs = async () => {
+    const batch = paginatedVocab.map((item) => ({
+      sourcePhrase: `${item.word} (${item.pos})`,
+      targetPhrase: item.collocation || item.word,
+      meaning: item.meaning,
+      contextSentence: item.example,
+    }));
+    const added = await onSaveBatchToSrs(batch);
+    setBulkSrsNotice(
+      added > 0
+        ? `Đã đẩy thêm ${added} thẻ từ vựng vào hàng đợi Flashcard SRS!`
+        : 'Tất cả từ trong trang này đã có sẵn trong Flashcard SRS rồi.'
+    );
+    setTimeout(() => setBulkSrsNotice(null), 3000);
+  };
+
+  /* ==================== AI Tutor & Web Scraping Handlers ==================== */
 
   const handleGenerateDrillForLesson = async (lesson: GrammarLesson) => {
     if (!apiKey.trim()) {
-      setAiError('Hãy nhập Google Gemini API Key để AI sinh bộ 15 câu bài tập thực hành chuyên sâu cho bài này.');
+      setAiError(
+        'Hãy nhập Google Gemini API Key để AI sinh bộ 15 câu bài tập thực hành chuyên sâu cho bài này.'
+      );
       return;
     }
     setAiError(null);
@@ -232,24 +303,25 @@ export const StudyCenterView: React.FC<StudyCenterViewProps> = ({
     e.preventDefault();
     if (!newVocabTopic.trim()) return;
     if (!apiKey.trim()) {
-      setAiError('Hãy nhập Google Gemini API Key để AI sinh thêm 20 từ vựng mới.');
+      setAiError('Hãy nhập Google Gemini API Key để AI sinh thêm 25 từ vựng mới.');
       return;
     }
     setAiError(null);
-    setAiBusyMsg(`AI Gia sư đang tạo 20 từ vựng TOEIC 800+ chủ đề "${newVocabTopic}"...`);
+    setAiBusyMsg(`AI Gia sư đang tạo 25 từ vựng TOEIC 800+ chủ đề "${newVocabTopic}"...`);
     try {
       const pack = await generateTopicVocabPack(apiKey, {
         topic: newVocabTopic.trim(),
         level: '800+',
-        count: 20,
+        count: 25,
         existingWords: allVocab.map((v) => v.word),
         onProgress: setAiBusyMsg,
       });
       if (pack.length > 0) {
         await onAddCustomVocabBatch(pack);
         setVocabTopic(newVocabTopic.trim());
+        setVocabPage(1);
         setNewVocabTopic('');
-        setShowAiVocabBox(false);
+        setVocabToolPanel('none');
       }
     } catch (err) {
       setAiError(err instanceof Error ? err.message : 'Lỗi sinh bộ từ vựng.');
@@ -258,10 +330,12 @@ export const StudyCenterView: React.FC<StudyCenterViewProps> = ({
     }
   };
 
-  /* ==================== Bulk CSV / Quizlet / Excel Import ==================== */
-
-  const handleCsvImport = async () => {
-    const lines = csvRawText
+  /**
+   * Smart offline paste parser: works WITHOUT API key for lists copied from
+   * toeicvn.jpdictionary.com, Quizlet, Excel, Google Sheets, or blogs!
+   */
+  const handleOfflinePasteImport = async () => {
+    const lines = rawImportText
       .split(/\r?\n/)
       .map((l) => l.trim())
       .filter(Boolean);
@@ -270,49 +344,112 @@ export const StudyCenterView: React.FC<StudyCenterViewProps> = ({
     const now = Date.now();
 
     for (let i = 0; i < lines.length; i++) {
-      // Support Tab (Excel/Quizlet), Pipe (|), or Comma (,)
-      const sep = lines[i].includes('\t')
-        ? '\t'
-        : lines[i].includes('|')
-          ? '|'
-          : ',';
-      const cols = lines[i].split(sep).map((c) => c.trim());
-      if (cols.length < 2 || !cols[0] || !cols[1]) continue;
+      const line = lines[i];
+      // Support Tab, Pipe (|), " - ", " : ", or Comma
+      let cols: string[] = [];
+      if (line.includes('\t')) cols = line.split('\t');
+      else if (line.includes('|')) cols = line.split('|');
+      else if (line.includes(' - ')) cols = line.split(' - ');
+      else if (line.includes(': ')) cols = line.split(': ');
+      else if (line.includes(',')) cols = line.split(',');
 
-      parsed.push({
-        id: `imp_v_${now}_${i}_${Math.random().toString(36).slice(2, 5)}`,
-        word: cols[0],
-        meaning: cols[1],
-        collocation: cols[2] || cols[0],
-        example: cols[3] || `Business context example with "${cols[0]}".`,
-        ipa: cols[4] || '',
-        pos: 'vocab',
-        topic: csvImportTopic.trim() || 'Custom Import',
-        isCustom: true,
-        createdAt: now,
-      });
+      cols = cols.map((c) => c.trim()).filter(Boolean);
+      if (cols.length >= 2) {
+        const cleanWord = cols[0].replace(/^\d+[.)]\s*/, '').trim();
+        if (!cleanWord) continue;
+        parsed.push({
+          id: `imp_v_${now}_${i}_${Math.random().toString(36).slice(2, 5)}`,
+          word: cleanWord,
+          meaning: cols[1],
+          collocation: cols[2] || cleanWord,
+          example: cols[3] || `Business context sentence using "${cleanWord}".`,
+          ipa: cols[4] || '',
+          pos: 'vocab',
+          topic: importTopicLabel.trim() || 'Web / Cá nhân',
+          isCustom: true,
+          createdAt: now,
+        });
+      }
     }
 
     if (parsed.length === 0) {
       setImportNotice(
-        'Không đọc được dòng nào hợp lệ. Hãy nhập mỗi dòng theo mẫu: từ tiếng Anh | nghĩa tiếng Việt (hoặc copy 2 cột từ Excel/Quizlet).'
+        'Chưa tách được dòng chuẩn ("từ - nghĩa" / "từ | nghĩa" / 2 cột Excel). Nếu bạn copy nguyên trang web lộn xộn (VD từ toeicvn.jpdictionary.com), hãy bấm nút "Để AI tự lọc rác & bổ sung IPA" bên cạnh!'
       );
       return;
     }
 
     await onAddCustomVocabBatch(parsed);
-    setVocabTopic(csvImportTopic.trim() || 'Custom Import');
-    setCsvRawText('');
-    setImportNotice(`Đã nạp thành công ${parsed.length} từ vựng vào IndexedDB!`);
+    const label = importTopicLabel.trim() || 'Web / Cá nhân';
+    setVocabTopic(label);
+    setVocabPage(1);
+    setRawImportText('');
+    setImportNotice(`Đã nạp nhanh ${parsed.length} từ vựng (Offline) vào mục "${label}"!`);
     setTimeout(() => {
       setImportNotice(null);
-      setShowCsvImportBox(false);
-    }, 1500);
+      setVocabToolPanel('none');
+    }, 1800);
   };
 
-  /* ==================== Active Vocab Quiz (10 random words) ==================== */
+  const handleAiSmartPasteImport = async () => {
+    if (!apiKey.trim()) {
+      setAiError(
+        'Hãy nhập Google Gemini API Key để AI tự động lọc rác HTML/menu và bổ sung IPA + Collocation + ví dụ cho đoạn văn bản bạn vừa dán.'
+      );
+      return;
+    }
+    setAiError(null);
+    setAiBusyMsg('Gemini AI đang lọc bỏ rác trang web và bóc tách từ vựng kèm IPA & ví dụ...');
+    try {
+      const label = importTopicLabel.trim() || 'Web / Cá nhân';
+      const items = await extractVocabFromRawText(apiKey, {
+        rawText: rawImportText,
+        topicLabel: label,
+        maxItems: 35,
+        onProgress: setAiBusyMsg,
+      });
+      await onAddCustomVocabBatch(items);
+      setVocabTopic(label);
+      setVocabPage(1);
+      setRawImportText('');
+      setVocabToolPanel('none');
+    } catch (err) {
+      setAiError(err instanceof Error ? err.message : 'Lỗi bóc tách từ vựng bằng AI.');
+    } finally {
+      setAiBusyMsg(null);
+    }
+  };
 
-  const startVocabQuiz = () => {
+  const handleScrapeVocabFromUrl = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!scrapeUrlInput.trim()) return;
+    if (!apiKey.trim()) {
+      setAiError('Hãy nhập Google Gemini API Key để cào và bóc tách từ vựng từ Link URL.');
+      return;
+    }
+    setAiError(null);
+    setAiBusyMsg('Đang cào nội dung trang từ vựng công khai qua r.jina.ai...');
+    try {
+      const items = await scrapeVocabFromUrl(apiKey, {
+        url: scrapeUrlInput,
+        topicLabel: importTopicLabel.trim() || undefined,
+        onProgress: setAiBusyMsg,
+      });
+      await onAddCustomVocabBatch(items);
+      setVocabTopic(items[0]?.topic || 'Web Import');
+      setVocabPage(1);
+      setScrapeUrlInput('');
+      setVocabToolPanel('none');
+    } catch (err) {
+      setAiError(err instanceof Error ? err.message : 'Lỗi cào từ vựng từ URL.');
+    } finally {
+      setAiBusyMsg(null);
+    }
+  };
+
+  /* ==================== Active Vocab Quiz (Reading & Listening) ==================== */
+
+  const startVocabQuiz = (mode: 'reading' | 'listening') => {
     const pool = filteredVocab.length >= 4 ? filteredVocab : allVocab;
     const shuffled = [...pool].sort(() => Math.random() - 0.5);
     const chosen = shuffled.slice(0, Math.min(10, shuffled.length));
@@ -333,9 +470,21 @@ export const StudyCenterView: React.FC<StudyCenterViewProps> = ({
       };
     });
 
+    setVocabQuizMode(mode);
     setVocabQuiz(items);
     setVocabQuizIdx(0);
     setVocabQuizAnswers({});
+
+    if (mode === 'listening' && items[0]) {
+      setTimeout(() => speakSingleText(items[0].target.word), 150);
+    }
+  };
+
+  const advanceQuizStep = (nextIdx: number) => {
+    setVocabQuizIdx(nextIdx);
+    if (vocabQuizMode === 'listening' && vocabQuiz && vocabQuiz[nextIdx]) {
+      setTimeout(() => speakSingleText(vocabQuiz[nextIdx].target.word), 150);
+    }
   };
 
   const playPart2Pair = (question: string, answer: string) => {
@@ -374,42 +523,55 @@ export const StudyCenterView: React.FC<StudyCenterViewProps> = ({
 
   return (
     <div className="space-y-6 pb-10">
-      {/* Hero Banner with Learning Progress */}
+      {/* Hero Banner with BOTH Grammar + 600-Word Progress */}
       <div className="rounded-2xl border border-indigo-200/80 dark:border-indigo-900/50 bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 p-5 sm:p-6 text-white shadow-md">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
           <div className="max-w-2xl">
             <span className="inline-flex items-center gap-1.5 rounded-full bg-indigo-500/25 border border-indigo-400/30 px-3 py-1 text-xs font-semibold text-indigo-200">
               <Sparkles className="h-3.5 w-3.5 text-amber-300" />
-              Học kiến thức + AI Gia sư sinh bài tập &amp; từ vựng không giới hạn
+              Giáo trình 600 Từ vựng TOEIC (24 Unit) + 12 Chuyên đề Ngữ pháp + AI Gia sư
             </span>
             <h1 className="mt-2.5 text-2xl sm:text-3xl font-black tracking-tight">
               Trung tâm Tự học TOEIC 800+
             </h1>
             <p className="mt-1.5 text-xs sm:text-sm text-slate-300 leading-relaxed">
-              Học chắc <b>{allLessons.length} chuyên đề ngữ pháp</b> + bấm 1 nút để <b>AI sinh bộ 15 câu luyện chuyên sâu từng bài</b>, học <b>{allVocab.length}+ từ vựng cốt lõi</b> (kèm Quiz kiểm tra, AI mở rộng chủ đề, Import CSV/Quizlet) và khởi động Listening.
+              Học trọn bộ <b>{allVocab.length} từ vựng kinh doanh cốt lõi</b> chia 24 Unit (25 từ/Unit) kèm <b>Quiz Đọc &amp; Quiz Nghe đoán từ</b>, nhập thêm từ bất kỳ trang web/tài khoản cá nhân nào, và luyện <b>{allLessons.length} chuyên đề ngữ pháp</b> có AI sinh đề thực hành vô hạn.
             </p>
           </div>
 
-          <div className="flex flex-col sm:flex-row lg:flex-col gap-3 shrink-0 min-w-[240px]">
-            <div className="rounded-xl bg-white/10 backdrop-blur-sm p-3.5 border border-white/10">
-              <div className="flex items-center justify-between text-xs mb-1.5">
-                <span className="text-indigo-200 font-medium">Tiến độ Ngữ pháp</span>
-                <span className="font-bold text-white">
-                  {completedCount}/{allLessons.length} bài ({progressPct}%)
-                </span>
+          <div className="flex flex-col gap-2.5 shrink-0 min-w-[260px]">
+            <div className="grid grid-cols-2 gap-2.5">
+              <div className="rounded-xl bg-white/10 backdrop-blur-sm p-3 border border-white/10">
+                <div className="text-[11px] text-indigo-200 font-medium">Từ vựng đã thuộc</div>
+                <div className="mt-0.5 text-sm font-black text-white">
+                  {masteredTotalCount}/{allVocab.length} ({vocabMasteredPct}%)
+                </div>
+                <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-white/15">
+                  <div
+                    className="h-full rounded-full bg-sky-400 transition-all"
+                    style={{ width: `${vocabMasteredPct}%` }}
+                  />
+                </div>
               </div>
-              <div className="h-2 w-full overflow-hidden rounded-full bg-white/15">
-                <div
-                  className="h-full rounded-full bg-emerald-400 transition-all duration-300"
-                  style={{ width: `${progressPct}%` }}
-                />
+
+              <div className="rounded-xl bg-white/10 backdrop-blur-sm p-3 border border-white/10">
+                <div className="text-[11px] text-indigo-200 font-medium">Ngữ pháp 800+</div>
+                <div className="mt-0.5 text-sm font-black text-white">
+                  {completedLessonsCount}/{allLessons.length} ({lessonsPct}%)
+                </div>
+                <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-white/15">
+                  <div
+                    className="h-full rounded-full bg-emerald-400 transition-all"
+                    style={{ width: `${lessonsPct}%` }}
+                  />
+                </div>
               </div>
             </div>
 
             <button
               type="button"
               onClick={onGoToExams}
-              className="inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-500 hover:bg-indigo-400 px-4 py-2.5 text-xs font-bold text-white shadow-sm transition-colors"
+              className="inline-flex items-center justify-center gap-2 rounded-xl bg-indigo-500 hover:bg-indigo-400 px-4 py-2 text-xs font-bold text-white shadow-sm transition-colors"
             >
               <GraduationCap className="h-4 w-4" />
               Vào Phòng thi &amp; Tạo đề AI
@@ -456,19 +618,6 @@ export const StudyCenterView: React.FC<StudyCenterViewProps> = ({
       <div className="flex flex-wrap gap-2 border-b border-slate-200 dark:border-slate-800 pb-3">
         <button
           type="button"
-          onClick={() => setPillar('grammar')}
-          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs sm:text-sm font-bold transition-all ${
-            pillar === 'grammar'
-              ? 'bg-indigo-600 text-white shadow-sm'
-              : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-          }`}
-        >
-          <BookOpen className="h-4 w-4" />
-          1. Ngữ pháp 800+ ({allLessons.length} bài)
-        </button>
-
-        <button
-          type="button"
           onClick={() => setPillar('vocab')}
           className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs sm:text-sm font-bold transition-all ${
             pillar === 'vocab'
@@ -477,7 +626,20 @@ export const StudyCenterView: React.FC<StudyCenterViewProps> = ({
           }`}
         >
           <Sparkles className="h-4 w-4" />
-          2. Từ vựng &amp; Quiz ({allVocab.length} từ)
+          1. Kho {allVocab.length} Từ vựng (24 Unit &amp; Quiz)
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setPillar('grammar')}
+          className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs sm:text-sm font-bold transition-all ${
+            pillar === 'grammar'
+              ? 'bg-indigo-600 text-white shadow-sm'
+              : 'bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+          }`}
+        >
+          <BookOpen className="h-4 w-4" />
+          2. Ngữ pháp 800+ ({allLessons.length} chuyên đề)
         </button>
 
         <button
@@ -494,10 +656,639 @@ export const StudyCenterView: React.FC<StudyCenterViewProps> = ({
         </button>
       </div>
 
-      {/* ==================== PILLAR 1: GRAMMAR LESSONS + AI DRILL GENERATOR ==================== */}
+      {/* ==================== PILLAR 1: 600-WORD VOCAB BANK + 24 UNITS + QUIZ + WEB SCRAPER ==================== */}
+      {pillar === 'vocab' && (
+        <div className="space-y-4">
+          {/* Action Toolbar */}
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => startVocabQuiz('reading')}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white shadow-sm hover:bg-emerald-700"
+            >
+              <Dumbbell className="h-4 w-4" />
+              Quiz 10 từ (Đọc)
+            </button>
+
+            <button
+              type="button"
+              onClick={() => startVocabQuiz('listening')}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-sky-600 px-3.5 py-2 text-xs font-bold text-white shadow-sm hover:bg-sky-700"
+            >
+              <Headphones className="h-4 w-4" />
+              Quiz 10 từ (Nghe đoán nghĩa)
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                setVocabToolPanel((p) => (p === 'import_web' ? 'none' : 'import_web'))
+              }
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-bold transition-colors ${
+                vocabToolPanel === 'import_web'
+                  ? 'border-indigo-500 bg-indigo-50 text-indigo-700 dark:bg-indigo-950/60 dark:text-indigo-300'
+                  : 'border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              <Globe className="h-4 w-4 text-indigo-500" />
+              Cào từ Web / Dán từ tài khoản khác
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                setVocabToolPanel((p) => (p === 'ai_pack' ? 'none' : 'ai_pack'))
+              }
+              className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-bold text-white shadow-sm hover:bg-indigo-700"
+            >
+              <Sparkles className="h-4 w-4" />
+              AI Tạo thêm 25 từ
+            </button>
+          </div>
+
+          {/* Smart Web / URL / Paste Importer Panel */}
+          {vocabToolPanel === 'import_web' && (
+            <div className="rounded-2xl border border-indigo-200 dark:border-indigo-800 bg-white dark:bg-slate-900 p-4 sm:p-5 shadow-sm space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-800 pb-3">
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setImportSubMode('paste')}
+                    className={`rounded-lg px-3 py-1.5 text-xs font-bold ${
+                      importSubMode === 'paste'
+                        ? 'bg-indigo-600 text-white'
+                        : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    <Upload className="inline h-3.5 w-3.5 mr-1" />
+                    Dán từ Web / Excel / Quizlet (hỗ trợ cả trang có đăng nhập)
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setImportSubMode('url')}
+                    className={`rounded-lg px-3 py-1.5 text-xs font-bold ${
+                      importSubMode === 'url'
+                        ? 'bg-indigo-600 text-white'
+                        : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    <Globe className="inline h-3.5 w-3.5 mr-1" />
+                    Cào tự động từ Link URL công khai
+                  </button>
+                </div>
+                <input
+                  type="text"
+                  value={importTopicLabel}
+                  onChange={(e) => setImportTopicLabel(e.target.value)}
+                  placeholder="Tên bộ từ..."
+                  className="rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-2.5 py-1 text-xs font-semibold"
+                />
+              </div>
+
+              {importSubMode === 'paste' ? (
+                <div className="space-y-3">
+                  <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                    Với các trang có tài khoản cá nhân (như <code>toeicvn.jpdictionary.com</code>, Study4, Quizlet) hoặc bảng Excel: bạn chỉ cần mở bài từ vựng đó → bôi đen copy (<code>Ctrl+C</code>) rồi dán vào đây.
+                  </p>
+                  <textarea
+                    rows={5}
+                    value={rawImportText}
+                    onChange={(e) => setRawImportText(e.target.value)}
+                    placeholder={`Ví dụ dạng nhanh (không cần API Key):\nabide by - tuân thủ quy định\nreimburse | hoàn trả chi phí | reimburse travel costs\n\nHoặc dán nguyên đoạn text copy từ trang web bất kỳ rồi bấm nút AI lọc rác bên dưới!`}
+                    className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 p-3 font-mono text-xs text-slate-900 dark:text-white focus:border-indigo-500 focus:outline-none"
+                  />
+                  {importNotice && (
+                    <div className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
+                      {importNotice}
+                    </div>
+                  )}
+                  <div className="flex flex-wrap justify-end gap-2">
+                    <button
+                      type="button"
+                      disabled={!rawImportText.trim()}
+                      onClick={() => void handleOfflinePasteImport()}
+                      className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-3.5 py-2 text-xs font-bold text-slate-800 dark:text-slate-200 hover:bg-slate-100 disabled:opacity-50"
+                    >
+                      Nạp nhanh Offline (không tốn API)
+                    </button>
+                    <button
+                      type="button"
+                      disabled={Boolean(aiBusyMsg) || rawImportText.trim().length < 15}
+                      onClick={() => void handleAiSmartPasteImport()}
+                      className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-bold text-white hover:bg-indigo-700 disabled:opacity-50"
+                    >
+                      <Sparkles className="h-3.5 w-3.5" />
+                      Để AI lọc rác &amp; bổ sung IPA + Ví dụ
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <form onSubmit={(e) => void handleScrapeVocabFromUrl(e)} className="space-y-3">
+                  <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                    Dán link một trang/blog chia sẻ từ vựng TOEIC <b>công khai (không bắt đăng nhập)</b> — app sẽ gọi <code>r.jina.ai</code> tải text sạch rồi nhờ Gemini AI bóc tách tối đa 35 từ kèm IPA, Collocation &amp; câu ví dụ.
+                  </p>
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <input
+                      type="url"
+                      value={scrapeUrlInput}
+                      onChange={(e) => setScrapeUrlInput(e.target.value)}
+                      placeholder="https://example.com/600-tu-vung-toeic-chu-de-contracts"
+                      className="flex-1 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3.5 py-2 text-xs sm:text-sm text-slate-900 dark:text-white focus:border-indigo-500 focus:outline-none"
+                    />
+                    <button
+                      type="submit"
+                      disabled={Boolean(aiBusyMsg) || !scrapeUrlInput.trim()}
+                      className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-bold text-white hover:bg-indigo-700 disabled:opacity-50"
+                    >
+                      <Globe className="h-3.5 w-3.5" /> Cào &amp; Bóc tách từ vựng
+                    </button>
+                  </div>
+                </form>
+              )}
+            </div>
+          )}
+
+          {/* AI Generate 25 Vocab Pack Box */}
+          {vocabToolPanel === 'ai_pack' && (
+            <form
+              onSubmit={(e) => void handleGenerateVocabPack(e)}
+              className="rounded-2xl border border-indigo-200 dark:border-indigo-800 bg-indigo-50/70 dark:bg-indigo-950/35 p-4 space-y-3"
+            >
+              <div className="text-xs font-bold text-indigo-800 dark:text-indigo-200">
+                Nhập chủ đề nâng cao muốn bổ sung thêm ngoài 600 từ sẵn có (tự động loại trùng):
+              </div>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="text"
+                  value={newVocabTopic}
+                  onChange={(e) => setNewVocabTopic(e.target.value)}
+                  placeholder="VD: Aviation & Customs, Renewable Energy, Pharmaceutical, Hospitality 850+..."
+                  className="flex-1 rounded-xl border border-indigo-200 dark:border-indigo-700 bg-white dark:bg-slate-900 px-3.5 py-2 text-xs sm:text-sm text-slate-900 dark:text-white focus:outline-none"
+                />
+                <button
+                  type="submit"
+                  disabled={Boolean(aiBusyMsg) || !newVocabTopic.trim()}
+                  className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-bold text-white hover:bg-indigo-700 disabled:opacity-50"
+                >
+                  Sinh 25 từ ngay
+                </button>
+              </div>
+            </form>
+          )}
+
+          {/* Active Interactive Vocab Quiz Card (Reading & Listening modes) */}
+          {vocabQuiz && (
+            <div className="rounded-2xl border-2 border-emerald-400/70 dark:border-emerald-700 bg-white dark:bg-slate-900 p-5 shadow-md space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
+                  {vocabQuizMode === 'listening' ? (
+                    <Headphones className="h-4 w-4 text-sky-500" />
+                  ) : (
+                    <Dumbbell className="h-4 w-4" />
+                  )}
+                  {vocabQuizMode === 'listening'
+                    ? 'Quiz Nghe đoán nghĩa (Listening Recall)'
+                    : 'Quiz Đọc chọn nghĩa'}{' '}
+                  — Câu {Math.min(vocabQuizIdx + 1, vocabQuiz.length)} / {vocabQuiz.length}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setVocabQuiz(null)}
+                  className="text-xs font-semibold text-slate-500 hover:text-slate-900 dark:hover:text-white"
+                >
+                  Đóng Quiz
+                </button>
+              </div>
+
+              {vocabQuizIdx < vocabQuiz.length ? (
+                (() => {
+                  const cur = vocabQuiz[vocabQuizIdx];
+                  const picked = vocabQuizAnswers[vocabQuizIdx];
+                  const answered = picked !== undefined;
+                  return (
+                    <div className="space-y-4">
+                      <div className="flex items-center justify-between gap-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 p-4">
+                        <div>
+                          {vocabQuizMode === 'listening' && !answered ? (
+                            <div className="space-y-1">
+                              <div className="text-base font-extrabold text-sky-700 dark:text-sky-300">
+                                🎧 Bấm nút loa để nghe và chọn nghĩa đúng!
+                              </div>
+                              <div className="text-xs text-slate-500">
+                                (Từ tiếng Anh sẽ hiện ra ngay sau khi bạn chọn đáp án)
+                              </div>
+                            </div>
+                          ) : (
+                            <>
+                              <div className="text-2xl font-black text-slate-900 dark:text-white">
+                                {cur.target.word}{' '}
+                                <span className="text-sm font-mono font-normal text-slate-500">
+                                  {cur.target.ipa}
+                                </span>
+                              </div>
+                              <div className="mt-1 text-xs text-indigo-600 dark:text-indigo-400 font-semibold">
+                                Cụm gợi ý: {cur.target.collocation}
+                              </div>
+                            </>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => speakSingleText(cur.target.word)}
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-sky-600 px-3.5 py-2.5 text-xs font-bold text-white hover:bg-sky-700 shrink-0"
+                        >
+                          <Volume2 className="h-4 w-4" /> Nghe lại
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        {cur.choices.map((choice, cIdx) => {
+                          let cls =
+                            'border-slate-200 dark:border-slate-700 hover:border-indigo-400 text-slate-800 dark:text-slate-200';
+                          if (answered) {
+                            if (cIdx === cur.correctIdx) {
+                              cls =
+                                'border-emerald-500 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-200 font-bold';
+                            } else if (cIdx === picked) {
+                              cls =
+                                'border-rose-500 bg-rose-50 dark:bg-rose-950/60 text-rose-800 dark:text-rose-200 font-bold';
+                            } else {
+                              cls = 'border-slate-200 dark:border-slate-800 opacity-50';
+                            }
+                          }
+                          return (
+                            <button
+                              key={cIdx}
+                              type="button"
+                              disabled={answered}
+                              onClick={() =>
+                                setVocabQuizAnswers((prev) => ({
+                                  ...prev,
+                                  [vocabQuizIdx]: cIdx,
+                                }))
+                              }
+                              className={`rounded-xl border px-4 py-3 text-left text-xs sm:text-sm transition-all ${cls}`}
+                            >
+                              {choice}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {answered && (
+                        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
+                          <span className="text-xs italic text-slate-600 dark:text-slate-400">
+                            “{cur.target.example}”
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => advanceQuizStep(vocabQuizIdx + 1)}
+                            className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-bold text-white"
+                          >
+                            {vocabQuizIdx < vocabQuiz.length - 1
+                              ? 'Từ tiếp theo'
+                              : 'Xem kết quả'}
+                            <ArrowRight className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()
+              ) : (
+                (() => {
+                  const score = vocabQuiz.filter(
+                    (q, idx) => vocabQuizAnswers[idx] === q.correctIdx
+                  ).length;
+                  return (
+                    <div className="text-center py-4 space-y-3">
+                      <div className="text-3xl font-black text-emerald-600 dark:text-emerald-400">
+                        {score} / {vocabQuiz.length} từ chính xác!
+                      </div>
+                      <p className="text-xs text-slate-500">
+                        Bấm <b>Lưu Flashcard</b> với những từ hay quên để ôn lại theo chu kỳ 1 → 3 → 7 → 14 ngày.
+                      </p>
+                      <div className="flex justify-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => startVocabQuiz(vocabQuizMode)}
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white"
+                        >
+                          <RotateCcw className="h-3.5 w-3.5" /> Chơi lượt mới
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setVocabQuiz(null)}
+                          className="rounded-xl border border-slate-200 dark:border-slate-700 px-4 py-2 text-xs font-semibold"
+                        >
+                          Quay lại danh sách từ
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })()
+              )}
+            </div>
+          )}
+
+          {/* Unit Picker + Search + Controls */}
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-sm space-y-3">
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-2.5 items-center">
+              {/* Unit Dropdown with Prev/Next */}
+              <div className="lg:col-span-5 flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={currentTopicIndex <= 0}
+                  onClick={() => {
+                    if (currentTopicIndex > 0) {
+                      setVocabTopic(allVocabTopics[currentTopicIndex - 1]);
+                      setVocabPage(1);
+                    }
+                  }}
+                  className="rounded-xl border border-slate-200 dark:border-slate-700 p-2 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-35"
+                  title="Unit trước"
+                >
+                  <ArrowLeft className="h-4 w-4" />
+                </button>
+                <select
+                  value={vocabTopic}
+                  onChange={(e) => {
+                    setVocabTopic(e.target.value);
+                    setVocabPage(1);
+                  }}
+                  className="flex-1 min-w-0 rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-xs sm:text-sm font-bold text-slate-900 dark:text-white focus:border-indigo-500 focus:outline-none"
+                >
+                  <option value="Tất cả">
+                    Tất cả kho từ vựng ({allVocab.length} từ — Đã thuộc {masteredTotalCount})
+                  </option>
+                  {allVocabTopics
+                    .filter((t) => t !== 'Tất cả')
+                    .map((t) => {
+                      const st = topicStats.get(t);
+                      return (
+                        <option key={t} value={t}>
+                          {t} ({st?.mastered ?? 0}/{st?.total ?? 0} đã thuộc)
+                        </option>
+                      );
+                    })}
+                </select>
+                <button
+                  type="button"
+                  disabled={
+                    currentTopicIndex === -1 ||
+                    currentTopicIndex >= allVocabTopics.length - 1
+                  }
+                  onClick={() => {
+                    if (currentTopicIndex < allVocabTopics.length - 1) {
+                      setVocabTopic(allVocabTopics[currentTopicIndex + 1]);
+                      setVocabPage(1);
+                    }
+                  }}
+                  className="rounded-xl border border-slate-200 dark:border-slate-700 p-2 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-35"
+                  title="Unit tiếp theo"
+                >
+                  <ArrowRight className="h-4 w-4" />
+                </button>
+              </div>
+
+              {/* Search box */}
+              <div className="lg:col-span-4 relative">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="text"
+                  value={vocabSearch}
+                  onChange={(e) => {
+                    setVocabSearch(e.target.value);
+                    setVocabPage(1);
+                  }}
+                  placeholder="Tìm từ, collocation hoặc nghĩa..."
+                  className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 py-2 pl-9 pr-3 text-xs sm:text-sm text-slate-900 dark:text-white focus:border-indigo-500 focus:outline-none"
+                />
+              </div>
+
+              {/* Recall toggles */}
+              <div className="lg:col-span-3 flex flex-wrap items-center justify-end gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setHideMeaningMode((m) => !m);
+                    setRevealedVocabIds({});
+                  }}
+                  className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-2 text-xs font-bold transition-colors ${
+                    hideMeaningMode
+                      ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300'
+                      : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  {hideMeaningMode ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
+                  {hideMeaningMode ? 'Hiện nghĩa' : 'Ẩn nghĩa'}
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOnlyUnmastered((v) => !v);
+                    setVocabPage(1);
+                  }}
+                  className={`inline-flex items-center gap-1 rounded-xl border px-2.5 py-2 text-xs font-bold transition-colors ${
+                    onlyUnmastered
+                      ? 'border-amber-500 bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-300'
+                      : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  Chưa thuộc
+                </button>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800 text-xs">
+              <span className="text-slate-500 dark:text-slate-400">
+                Đang xem <b>{paginatedVocab.length}</b> / <b>{filteredVocab.length}</b> từ (Trang {safePage}/{totalPages})
+              </span>
+
+              <button
+                type="button"
+                disabled={paginatedVocab.length === 0}
+                onClick={() => void handlePushUnitToSrs()}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-50 dark:bg-indigo-950/60 px-3 py-1 text-xs font-bold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100 disabled:opacity-40"
+              >
+                <Layers className="h-3.5 w-3.5" />
+                Đẩy cả {paginatedVocab.length} từ trang này vào Flashcard SRS
+              </button>
+            </div>
+
+            {bulkSrsNotice && (
+              <div className="rounded-lg bg-emerald-50 dark:bg-emerald-950/50 px-3 py-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+                {bulkSrsNotice}
+              </div>
+            )}
+          </div>
+
+          {/* Vocabulary Cards Grid (25 cards per page for fast mobile rendering) */}
+          {paginatedVocab.length === 0 ? (
+            <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-10 text-center text-sm text-slate-500">
+              Không tìm thấy từ vựng nào khớp bộ lọc hiện tại!
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
+              {paginatedVocab.map((item) => {
+                const cardKey = `${item.word} (${item.pos})`.toLowerCase();
+                const isSaved = savedSourceSet.has(cardKey);
+                const isMastered = masteredSet.has(item.id);
+                const isMeaningHidden = hideMeaningMode && !revealedVocabIds[item.id];
+
+                return (
+                  <div
+                    key={item.id}
+                    className={`flex flex-col justify-between rounded-2xl border p-4 shadow-sm transition-colors ${
+                      isMastered
+                        ? 'border-emerald-300/80 dark:border-emerald-800/70 bg-emerald-50/30 dark:bg-emerald-950/15'
+                        : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-indigo-300 dark:hover:border-indigo-700'
+                    }`}
+                  >
+                    <div>
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <div className="flex items-baseline gap-2">
+                            <span className="text-base font-extrabold text-slate-900 dark:text-white">
+                              {item.word}
+                            </span>
+                            <span className="rounded bg-indigo-50 dark:bg-indigo-950/70 px-1.5 py-0.5 font-mono text-[10px] font-bold text-indigo-700 dark:text-indigo-300">
+                              {item.pos}
+                            </span>
+                          </div>
+                          {item.ipa && (
+                            <div className="font-mono text-xs text-slate-500 dark:text-slate-400">
+                              {item.ipa}
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="flex items-center gap-1">
+                          {item.isCustom && (
+                            <button
+                              type="button"
+                              onClick={() => void onDeleteCustomVocab(item.id)}
+                              className="rounded-lg p-1 text-slate-400 hover:text-rose-600"
+                              title="Xóa từ tự thêm"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => speakSingleText(`${item.word}. ${item.example}`)}
+                            className="rounded-lg p-1.5 text-slate-400 hover:bg-sky-50 hover:text-sky-600 dark:hover:bg-sky-950/60 dark:hover:text-sky-400"
+                            title="Nghe phát âm từ & ví dụ"
+                          >
+                            <Volume2 className="h-4 w-4" />
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="mt-2.5">
+                        {isMeaningHidden ? (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setRevealedVocabIds((prev) => ({ ...prev, [item.id]: true }))
+                            }
+                            className="w-full rounded-lg border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 py-1.5 text-xs font-semibold text-slate-500 hover:text-indigo-600"
+                          >
+                            Bấm để xem nghĩa tiếng Việt
+                          </button>
+                        ) : (
+                          <div className="text-sm font-bold text-emerald-700 dark:text-emerald-400">
+                            {item.meaning}
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="mt-2 rounded-lg bg-slate-50 dark:bg-slate-800/60 px-2.5 py-1.5 text-xs">
+                        <span className="font-semibold text-slate-500 dark:text-slate-400">
+                          Cụm hay thi:{' '}
+                        </span>
+                        <span className="font-bold text-indigo-700 dark:text-indigo-300">
+                          {item.collocation}
+                        </span>
+                      </div>
+
+                      <p className="mt-2 text-xs italic text-slate-600 dark:text-slate-400 leading-relaxed">
+                        “{item.example}”
+                      </p>
+                    </div>
+
+                    <div className="mt-3 pt-2.5 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        onClick={() => onToggleVocabMastered(item.id)}
+                        className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-bold transition-colors ${
+                          isMastered
+                            ? 'bg-emerald-600 text-white'
+                            : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-emerald-50 hover:text-emerald-700'
+                        }`}
+                      >
+                        <Check className="h-3 w-3" />
+                        {isMastered ? 'Đã thuộc' : 'Đánh dấu thuộc'}
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={isSaved}
+                        onClick={() => void handleSaveVocabCard(item)}
+                        className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors shrink-0 ${
+                          isSaved
+                            ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300'
+                            : 'bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100'
+                        }`}
+                      >
+                        {isSaved ? (
+                          <>
+                            <Check className="h-3 w-3" /> Đã lưu SRS
+                          </>
+                        ) : (
+                          <>
+                            <Plus className="h-3 w-3" /> Lưu SRS
+                          </>
+                        )}
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {/* Pagination Footer */}
+          {totalPages > 1 && (
+            <div className="flex items-center justify-center gap-3 pt-2">
+              <button
+                type="button"
+                disabled={safePage <= 1}
+                onClick={() => setVocabPage((p) => Math.max(1, p - 1))}
+                className="inline-flex items-center gap-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 py-2 text-xs font-bold disabled:opacity-40"
+              >
+                <ArrowLeft className="h-3.5 w-3.5" /> Trang trước
+              </button>
+              <span className="text-xs font-bold text-slate-600 dark:text-slate-300">
+                Trang {safePage} / {totalPages}
+              </span>
+              <button
+                type="button"
+                disabled={safePage >= totalPages}
+                onClick={() => setVocabPage((p) => Math.min(totalPages, p + 1))}
+                className="inline-flex items-center gap-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 py-2 text-xs font-bold disabled:opacity-40"
+              >
+                Trang sau <ArrowRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ==================== PILLAR 2: GRAMMAR LESSONS + AI DRILL GENERATOR ==================== */}
       {pillar === 'grammar' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-          {/* Left Lesson List */}
           <div className="lg:col-span-4 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-3 shadow-sm space-y-2">
             <div className="flex items-center justify-between px-2 py-1">
               <span className="text-xs font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
@@ -579,7 +1370,6 @@ export const StudyCenterView: React.FC<StudyCenterViewProps> = ({
             </div>
           </div>
 
-          {/* Right Active Lesson Content */}
           <div className="lg:col-span-8 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 sm:p-6 shadow-sm space-y-6">
             <div className="border-b border-slate-100 dark:border-slate-800 pb-4 space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -620,7 +1410,6 @@ export const StudyCenterView: React.FC<StudyCenterViewProps> = ({
                 {activeLesson.summary}
               </p>
 
-              {/* Big CTA: AI Generate 15-Question Targeted Drill for THIS lesson! */}
               <div className="pt-2">
                 <button
                   type="button"
@@ -634,7 +1423,6 @@ export const StudyCenterView: React.FC<StudyCenterViewProps> = ({
               </div>
             </div>
 
-            {/* Key Formulas */}
             <div className="space-y-3">
               <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
                 <Lightbulb className="h-4 w-4" />
@@ -670,7 +1458,6 @@ export const StudyCenterView: React.FC<StudyCenterViewProps> = ({
               </div>
             </div>
 
-            {/* ETS Traps */}
             <div className="rounded-xl border border-amber-200 dark:border-amber-900/50 bg-amber-50/70 dark:bg-amber-950/25 p-4 space-y-2">
               <h3 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-amber-800 dark:text-amber-300">
                 <AlertTriangle className="h-4 w-4" />
@@ -685,7 +1472,6 @@ export const StudyCenterView: React.FC<StudyCenterViewProps> = ({
               </ul>
             </div>
 
-            {/* Quick Check Mini Quiz */}
             <div className="space-y-3 pt-2 border-t border-slate-100 dark:border-slate-800">
               <h3 className="text-xs font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
                 Kiểm tra hiểu bài ngay (Quick Check)
@@ -762,7 +1548,6 @@ export const StudyCenterView: React.FC<StudyCenterViewProps> = ({
               </div>
             </div>
 
-            {/* Footer Actions */}
             <div className="flex flex-wrap items-center justify-between gap-3 pt-4 border-t border-slate-100 dark:border-slate-800">
               <button
                 type="button"
@@ -790,425 +1575,6 @@ export const StudyCenterView: React.FC<StudyCenterViewProps> = ({
                 </button>
               )}
             </div>
-          </div>
-        </div>
-      )}
-
-      {/* ==================== PILLAR 2: VOCABULARY + AI PACKS + CSV IMPORT + ACTIVE QUIZ ==================== */}
-      {pillar === 'vocab' && (
-        <div className="space-y-4">
-          {/* Action Toolbar */}
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              type="button"
-              onClick={startVocabQuiz}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-3.5 py-2 text-xs font-bold text-white shadow-sm hover:bg-emerald-700"
-            >
-              <Dumbbell className="h-4 w-4" />
-              Làm bài Quiz 10 từ ngay
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setShowAiVocabBox((s) => !s);
-                setShowCsvImportBox(false);
-              }}
-              className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-bold text-white shadow-sm hover:bg-indigo-700"
-            >
-              <Sparkles className="h-4 w-4" />
-              AI Tạo thêm 20 từ theo chủ đề mới
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setShowCsvImportBox((s) => !s);
-                setShowAiVocabBox(false);
-              }}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3.5 py-2 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
-            >
-              <Upload className="h-4 w-4" />
-              Import danh sách từ (CSV / Excel / Quizlet)
-            </button>
-          </div>
-
-          {/* AI Generate 20 Vocab Box */}
-          {showAiVocabBox && (
-            <form
-              onSubmit={(e) => void handleGenerateVocabPack(e)}
-              className="rounded-2xl border border-indigo-200 dark:border-indigo-800 bg-indigo-50/70 dark:bg-indigo-950/35 p-4 space-y-3"
-            >
-              <div className="text-xs font-bold text-indigo-800 dark:text-indigo-200">
-                AI Gia sư sẽ soạn 20 từ vựng TOEIC 800+ (kèm IPA, Collocation &amp; ví dụ) và lưu vào kho cá nhân của bạn:
-              </div>
-              <div className="flex flex-col sm:flex-row gap-2">
-                <input
-                  type="text"
-                  value={newVocabTopic}
-                  onChange={(e) => setNewVocabTopic(e.target.value)}
-                  placeholder="VD: Banking & Insurance, Real Estate, Manufacturing, Healthcare, IT..."
-                  className="flex-1 rounded-xl border border-indigo-200 dark:border-indigo-700 bg-white dark:bg-slate-900 px-3.5 py-2 text-xs sm:text-sm text-slate-900 dark:text-white focus:outline-none"
-                />
-                <button
-                  type="submit"
-                  disabled={Boolean(aiBusyMsg) || !newVocabTopic.trim()}
-                  className="rounded-xl bg-indigo-600 px-4 py-2 text-xs font-bold text-white hover:bg-indigo-700 disabled:opacity-50"
-                >
-                  Sinh 20 từ ngay
-                </button>
-              </div>
-            </form>
-          )}
-
-          {/* Bulk CSV / Quizlet / Excel Import Box */}
-          {showCsvImportBox && (
-            <div className="rounded-2xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 p-4 space-y-3 shadow-sm">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="text-xs font-bold text-slate-900 dark:text-white">
-                  Nạp hàng loạt từ vựng từ Quizlet / Excel / CSV (mỗi dòng 1 từ)
-                </div>
-                <input
-                  type="text"
-                  value={csvImportTopic}
-                  onChange={(e) => setCsvImportTopic(e.target.value)}
-                  placeholder="Tên bộ / Chủ đề..."
-                  className="rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-2.5 py-1 text-xs font-semibold"
-                />
-              </div>
-              <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                Định dạng hỗ trợ: <code>từ tiếng Anh | nghĩa tiếng Việt | cụm collocation (tùy chọn)</code> hoặc copy trực tiếp 2 cột từ Excel/Google Sheets/Quizlet rồi dán vào đây.
-              </p>
-              <textarea
-                rows={5}
-                value={csvRawText}
-                onChange={(e) => setCsvRawText(e.target.value)}
-                placeholder={`procurement | thu mua vật tư | procurement department\nreimburse | hoàn trả chi phí | reimburse travel expenses`}
-                className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 p-3 font-mono text-xs text-slate-900 dark:text-white focus:outline-none"
-              />
-              {importNotice && (
-                <div className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
-                  {importNotice}
-                </div>
-              )}
-              <div className="flex justify-end gap-2">
-                <button
-                  type="button"
-                  onClick={() => setShowCsvImportBox(false)}
-                  className="rounded-xl border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-xs font-semibold"
-                >
-                  Đóng
-                </button>
-                <button
-                  type="button"
-                  onClick={() => void handleCsvImport()}
-                  className="rounded-xl bg-slate-900 dark:bg-indigo-600 px-4 py-1.5 text-xs font-bold text-white"
-                >
-                  Nạp vào kho từ vựng
-                </button>
-              </div>
-            </div>
-          )}
-
-          {/* Active Interactive Vocab Quiz Card */}
-          {vocabQuiz && (
-            <div className="rounded-2xl border-2 border-emerald-400/70 dark:border-emerald-700 bg-white dark:bg-slate-900 p-5 shadow-md space-y-4">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
-                  Quiz Từ vựng Tốc độ — Câu {vocabQuizIdx + 1} / {vocabQuiz.length}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setVocabQuiz(null)}
-                  className="text-xs font-semibold text-slate-500 hover:text-slate-900 dark:hover:text-white"
-                >
-                  Đóng Quiz
-                </button>
-              </div>
-
-              {vocabQuizIdx < vocabQuiz.length ? (
-                (() => {
-                  const cur = vocabQuiz[vocabQuizIdx];
-                  const picked = vocabQuizAnswers[vocabQuizIdx];
-                  const answered = picked !== undefined;
-                  return (
-                    <div className="space-y-4">
-                      <div className="flex items-center justify-between gap-3 rounded-xl bg-slate-50 dark:bg-slate-800/70 p-4">
-                        <div>
-                          <div className="text-2xl font-black text-slate-900 dark:text-white">
-                            {cur.target.word}{' '}
-                            <span className="text-sm font-mono font-normal text-slate-500">
-                              {cur.target.ipa}
-                            </span>
-                          </div>
-                          <div className="mt-1 text-xs text-indigo-600 dark:text-indigo-400 font-semibold">
-                            Cụm gợi ý: {cur.target.collocation}
-                          </div>
-                        </div>
-                        <button
-                          type="button"
-                          onClick={() => speakSingleText(cur.target.word)}
-                          className="rounded-xl bg-sky-100 dark:bg-sky-950 p-2.5 text-sky-700 dark:text-sky-300"
-                        >
-                          <Volume2 className="h-5 w-5" />
-                        </button>
-                      </div>
-
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                        {cur.choices.map((choice, cIdx) => {
-                          let cls =
-                            'border-slate-200 dark:border-slate-700 hover:border-indigo-400 text-slate-800 dark:text-slate-200';
-                          if (answered) {
-                            if (cIdx === cur.correctIdx) {
-                              cls =
-                                'border-emerald-500 bg-emerald-50 dark:bg-emerald-950/60 text-emerald-800 dark:text-emerald-200 font-bold';
-                            } else if (cIdx === picked) {
-                              cls =
-                                'border-rose-500 bg-rose-50 dark:bg-rose-950/60 text-rose-800 dark:text-rose-200 font-bold';
-                            } else {
-                              cls = 'border-slate-200 dark:border-slate-800 opacity-50';
-                            }
-                          }
-                          return (
-                            <button
-                              key={cIdx}
-                              type="button"
-                              disabled={answered}
-                              onClick={() =>
-                                setVocabQuizAnswers((prev) => ({
-                                  ...prev,
-                                  [vocabQuizIdx]: cIdx,
-                                }))
-                              }
-                              className={`rounded-xl border px-4 py-3 text-left text-xs sm:text-sm transition-all ${cls}`}
-                            >
-                              {choice}
-                            </button>
-                          );
-                        })}
-                      </div>
-
-                      {answered && (
-                        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 dark:border-slate-800">
-                          <span className="text-xs italic text-slate-600 dark:text-slate-400">
-                            “{cur.target.example}”
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => setVocabQuizIdx((i) => i + 1)}
-                            className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-bold text-white"
-                          >
-                            {vocabQuizIdx < vocabQuiz.length - 1
-                              ? 'Từ tiếp theo'
-                              : 'Xem kết quả'}
-                            <ArrowRight className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  );
-                })()
-              ) : (
-                (() => {
-                  const score = vocabQuiz.filter(
-                    (q, idx) => vocabQuizAnswers[idx] === q.correctIdx
-                  ).length;
-                  return (
-                    <div className="text-center py-4 space-y-3">
-                      <div className="text-3xl font-black text-emerald-600 dark:text-emerald-400">
-                        {score} / {vocabQuiz.length} từ chính xác!
-                      </div>
-                      <p className="text-xs text-slate-500">
-                        Những từ nào bạn nhầm hãy bấm <b>Lưu Flashcard</b> bên dưới để thuật toán SRS nhắc lại sau 1–3–7–14 ngày.
-                      </p>
-                      <div className="flex justify-center gap-2">
-                        <button
-                          type="button"
-                          onClick={startVocabQuiz}
-                          className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white"
-                        >
-                          <RotateCcw className="h-3.5 w-3.5" /> Chơi lượt mới
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => setVocabQuiz(null)}
-                          className="rounded-xl border border-slate-200 dark:border-slate-700 px-4 py-2 text-xs font-semibold"
-                        >
-                          Quay lại danh sách từ
-                        </button>
-                      </div>
-                    </div>
-                  );
-                })()
-              )}
-            </div>
-          )}
-
-          {/* Search & Hide Meaning Mode */}
-          <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
-            <div className="relative flex-1">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-              <input
-                type="text"
-                value={vocabSearch}
-                onChange={(e) => setVocabSearch(e.target.value)}
-                placeholder="Tìm từ vựng, cụm collocation hoặc nghĩa tiếng Việt..."
-                className="w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 py-2.5 pl-9 pr-4 text-sm text-slate-900 dark:text-white focus:border-indigo-500 focus:outline-none"
-              />
-            </div>
-
-            <button
-              type="button"
-              onClick={() => {
-                setHideMeaningMode((m) => !m);
-                setRevealedVocabIds({});
-              }}
-              className={`inline-flex items-center justify-center gap-2 rounded-xl border px-4 py-2.5 text-xs font-bold transition-colors ${
-                hideMeaningMode
-                  ? 'border-indigo-500 bg-indigo-50 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300'
-                  : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-              }`}
-            >
-              {hideMeaningMode ? (
-                <>
-                  <Eye className="h-4 w-4" /> Đang ẩn nghĩa tự nhẩm
-                </>
-              ) : (
-                <>
-                  <EyeOff className="h-4 w-4" /> Ẩn nghĩa để tự nhẩm
-                </>
-              )}
-            </button>
-          </div>
-
-          <div className="flex flex-wrap gap-1.5">
-            {allVocabTopics.map((t) => (
-              <button
-                key={t}
-                type="button"
-                onClick={() => setVocabTopic(t)}
-                className={`rounded-full px-3 py-1 text-xs font-semibold transition-colors ${
-                  vocabTopic === t
-                    ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-900'
-                    : 'bg-slate-100 text-slate-600 hover:bg-slate-200 dark:bg-slate-800 dark:text-slate-300'
-                }`}
-              >
-                {t}
-              </button>
-            ))}
-          </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3.5">
-            {filteredVocab.map((item) => {
-              const cardKey = `${item.word} (${item.pos})`.toLowerCase();
-              const isSaved = savedSourceSet.has(cardKey);
-              const isMeaningHidden = hideMeaningMode && !revealedVocabIds[item.id];
-
-              return (
-                <div
-                  key={item.id}
-                  className="flex flex-col justify-between rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 shadow-sm hover:border-indigo-300 dark:hover:border-indigo-700 transition-colors"
-                >
-                  <div>
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
-                        <div className="flex items-baseline gap-2">
-                          <span className="text-base font-extrabold text-slate-900 dark:text-white">
-                            {item.word}
-                          </span>
-                          <span className="rounded bg-indigo-50 dark:bg-indigo-950/70 px-1.5 py-0.5 font-mono text-[10px] font-bold text-indigo-700 dark:text-indigo-300">
-                            {item.pos}
-                          </span>
-                        </div>
-                        {item.ipa && (
-                          <div className="font-mono text-xs text-slate-500 dark:text-slate-400">
-                            {item.ipa}
-                          </div>
-                        )}
-                      </div>
-
-                      <div className="flex items-center gap-1">
-                        {item.isCustom && (
-                          <button
-                            type="button"
-                            onClick={() => void onDeleteCustomVocab(item.id)}
-                            className="rounded-lg p-1 text-slate-400 hover:text-rose-600"
-                            title="Xóa từ tự thêm"
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        )}
-                        <button
-                          type="button"
-                          onClick={() => speakSingleText(`${item.word}. ${item.example}`)}
-                          className="rounded-lg p-1.5 text-slate-400 hover:bg-sky-50 hover:text-sky-600 dark:hover:bg-sky-950/60 dark:hover:text-sky-400"
-                          title="Nghe phát âm từ & ví dụ"
-                        >
-                          <Volume2 className="h-4 w-4" />
-                        </button>
-                      </div>
-                    </div>
-
-                    <div className="mt-2.5">
-                      {isMeaningHidden ? (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setRevealedVocabIds((prev) => ({ ...prev, [item.id]: true }))
-                          }
-                          className="w-full rounded-lg border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 py-1.5 text-xs font-semibold text-slate-500 hover:text-indigo-600"
-                        >
-                          Bấm để xem nghĩa tiếng Việt
-                        </button>
-                      ) : (
-                        <div className="text-sm font-bold text-emerald-700 dark:text-emerald-400">
-                          {item.meaning}
-                        </div>
-                      )}
-                    </div>
-
-                    <div className="mt-2 rounded-lg bg-slate-50 dark:bg-slate-800/60 px-2.5 py-1.5 text-xs">
-                      <span className="font-semibold text-slate-500 dark:text-slate-400">
-                        Cụm hay thi:{' '}
-                      </span>
-                      <span className="font-bold text-indigo-700 dark:text-indigo-300">
-                        {item.collocation}
-                      </span>
-                    </div>
-
-                    <p className="mt-2 text-xs italic text-slate-600 dark:text-slate-400 leading-relaxed">
-                      “{item.example}”
-                    </p>
-                  </div>
-
-                  <div className="mt-3 pt-2.5 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between gap-2">
-                    <span className="text-[10px] font-semibold uppercase tracking-wide text-slate-400 truncate">
-                      {item.topic}
-                    </span>
-                    <button
-                      type="button"
-                      disabled={isSaved}
-                      onClick={() => void handleSaveVocabCard(item)}
-                      className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-colors shrink-0 ${
-                        isSaved
-                          ? 'bg-emerald-50 dark:bg-emerald-950/50 text-emerald-700 dark:text-emerald-300'
-                          : 'bg-indigo-50 dark:bg-indigo-950/50 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100'
-                      }`}
-                    >
-                      {isSaved ? (
-                        <>
-                          <Check className="h-3 w-3" /> Đã lưu SRS
-                        </>
-                      ) : (
-                        <>
-                          <Plus className="h-3 w-3" /> Lưu Flashcard
-                        </>
-                      )}
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
           </div>
         </div>
       )}

@@ -210,6 +210,7 @@ export interface UserSettings {
   hideBriefingParts: ToeicPart[];
   autoRotateAccent: boolean;
   completedLessonIds: string[];
+  masteredVocabIds: string[];
 }
 
 export interface QuickCheckQuestion {

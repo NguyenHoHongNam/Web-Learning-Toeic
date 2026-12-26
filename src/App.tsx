@@ -171,6 +171,45 @@ export function App() {
     });
   };
 
+  const handleToggleVocabMastered = (vocabId: string) => {
+    setSettings((prev) => {
+      const exists = prev.masteredVocabIds.includes(vocabId);
+      return {
+        ...prev,
+        masteredVocabIds: exists
+          ? prev.masteredVocabIds.filter((id) => id !== vocabId)
+          : [...prev.masteredVocabIds, vocabId],
+      };
+    });
+  };
+
+  const handleSaveBatchToSrs = useCallback(
+    async (
+      entries: {
+        sourcePhrase: string;
+        targetPhrase: string;
+        meaning: string;
+        contextSentence?: string;
+      }[]
+    ): Promise<number> => {
+      const existing = new Set(flashcards.map((c) => c.sourcePhrase.toLowerCase()));
+      let added = 0;
+      for (const entry of entries) {
+        const key = entry.sourcePhrase.trim().toLowerCase();
+        if (existing.has(key)) continue;
+        existing.add(key);
+        await saveFlashcard(createNewFlashcard(entry));
+        added += 1;
+      }
+      if (added > 0) {
+        const updated = await getAllFlashcards();
+        setFlashcards(updated);
+      }
+      return added;
+    },
+    [flashcards]
+  );
+
   const handleSaveParaphraseToSrs = useCallback(
     async (entry: {
       sourcePhrase: string;
@@ -473,6 +512,8 @@ export function App() {
             onOpenApiKeyModal={() => setShowApiKeyModal(true)}
             completedLessonIds={settings.completedLessonIds}
             onToggleLessonCompleted={handleToggleLessonCompleted}
+            masteredVocabIds={settings.masteredVocabIds}
+            onToggleVocabMastered={handleToggleVocabMastered}
             customLessons={customLessons}
             onAddCustomLesson={async (lesson) => {
               await saveCustomLesson(lesson);
@@ -493,6 +534,7 @@ export function App() {
             }}
             savedFlashcards={flashcards}
             onSaveToSrs={handleSaveParaphraseToSrs}
+            onSaveBatchToSrs={handleSaveBatchToSrs}
             onStartGeneratedDrill={handleStartGeneratedDrill}
             onGoToExams={() => setActiveTab('exams')}
           />

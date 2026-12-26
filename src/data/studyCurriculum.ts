@@ -1,4 +1,8 @@
 import type { CoreVocabItem, GrammarLesson, QuickCheckQuestion } from '../types/toeic';
+import { VOCAB_UNITS_01_06 } from './vocab/unit01To06';
+import { VOCAB_UNITS_07_12 } from './vocab/unit07To12';
+import { VOCAB_UNITS_13_18 } from './vocab/unit13To18';
+import { VOCAB_UNITS_19_24 } from './vocab/unit19To24';
 
 export type { CoreVocabItem, GrammarLesson, QuickCheckQuestion };
 
@@ -639,80 +643,13 @@ GRAMMAR_LESSONS[9].quickCheck[1] = {
     'Đại từ chỉ định "that" thay thế cho danh từ số ít đã nhắc trước đó ("proposal") trong câu so sánh (nếu số nhiều dùng "those").',
 };
 
-/* ==================== 60 TỪ VỰNG KINH DOANH CỐT LÕI TOEIC 800+ ==================== */
+/* ==================== 600 TỪ VỰNG KINH DOANH CỐT LÕI TOEIC 800+ (24 UNIT × 25 TỪ) ==================== */
 
 export const CORE_VOCABULARY: CoreVocabItem[] = [
-  // Contracts & Legal (10)
-  { id: 'v-01', word: 'stipulate', ipa: '/ˈstɪp.jə.leɪt/', pos: 'v', meaning: 'quy định rõ (trong hợp đồng)', collocation: 'stipulate the terms / conditions', example: 'The lease stipulates that tenants must maintain liability insurance.', topic: 'Contracts & Legal' },
-  { id: 'v-02', word: 'amendment', ipa: '/əˈmend.mənt/', pos: 'n', meaning: 'sự sửa đổi, bổ sung (văn bản)', collocation: 'propose / approve an amendment', example: 'Both parties signed an amendment extending the supply deadline.', topic: 'Contracts & Legal' },
-  { id: 'v-03', word: 'binding', ipa: '/ˈbaɪn.dɪŋ/', pos: 'adj', meaning: 'có tính ràng buộc pháp lý', collocation: 'legally binding agreement', example: 'Once countersigned, the quotation becomes a legally binding contract.', topic: 'Contracts & Legal' },
-  { id: 'v-04', word: 'clause', ipa: '/klɔːz/', pos: 'n', meaning: 'điều khoản (trong hợp đồng)', collocation: 'confidentiality / renewal clause', example: 'Our legal team is reviewing the cancellation clause carefully.', topic: 'Contracts & Legal' },
-  { id: 'v-05', word: 'obligation', ipa: '/ˌɑːb.ləˈɡeɪ.ʃən/', pos: 'n', meaning: 'nghĩa vụ, trách nhiệm', collocation: 'fulfill / meet an obligation', example: 'Contractors must fulfill all safety obligations under municipal law.', topic: 'Contracts & Legal' },
-  { id: 'v-06', word: 'terminate', ipa: '/ˈtɜːr.mə.neɪt/', pos: 'v', meaning: 'chấm dứt, hủy bỏ hợp đồng', collocation: 'terminate a lease / subscription', example: 'Either side may terminate the agreement with thirty days written notice.', topic: 'Contracts & Legal' },
-  { id: 'v-07', word: 'compliance', ipa: '/kəmˈplaɪ.əns/', pos: 'n', meaning: 'sự tuân thủ quy định', collocation: 'in compliance with regulations', example: 'All exported electronics are tested for compliance with EU standards.', topic: 'Contracts & Legal' },
-  { id: 'v-08', word: 'dispute', ipa: '/dɪˈspjuːt/', pos: 'n/v', meaning: 'tranh chấp / khiếu nại', collocation: 'resolve a billing dispute', example: 'Customer relations resolved the warranty dispute within 24 hours.', topic: 'Contracts & Legal' },
-  { id: 'v-09', word: 'endorse', ipa: '/ɪnˈdɔːrs/', pos: 'v', meaning: 'tán thành, chứng thực, ủng hộ', collocation: 'endorse a proposal / candidate', example: 'The board unanimously endorsed the expansion strategy.', topic: 'Contracts & Legal' },
-  { id: 'v-10', word: 'liability', ipa: '/ˌlaɪ.əˈbɪl.ə.ti/', pos: 'n', meaning: 'trách nhiệm pháp lý / khoản nợ', collocation: 'assume / limit liability', example: 'The carrier limits its liability for improperly packaged parcels.', topic: 'Contracts & Legal' },
-
-  // Office & HR (10)
-  { id: 'v-11', word: 'credentials', ipa: '/krɪˈden.ʃəlz/', pos: 'n (pl)', meaning: 'bằng cấp, chứng chỉ, thông tin xác thực', collocation: 'verify academic credentials', example: 'Applicants must upload their professional credentials before the interview.', topic: 'Office & HR' },
-  { id: 'v-12', word: 'proficiency', ipa: '/prəˈfɪʃ.ən.si/', pos: 'n', meaning: 'sự thành thạo, trình độ cao', collocation: 'proficiency in spreadsheet software', example: 'Proficiency in two languages is preferred for this regional role.', topic: 'Office & HR' },
-  { id: 'v-13', word: 'appraisal', ipa: '/əˈpreɪ.zəl/', pos: 'n', meaning: 'sự đánh giá (năng lực / tài sản)', collocation: 'annual performance appraisal', example: 'Supervisors will conduct annual performance appraisals in November.', topic: 'Office & HR' },
-  { id: 'v-14', word: 'delegate', ipa: '/ˈdel.ə.ɡeɪt/', pos: 'v', meaning: 'ủy quyền, giao phó công việc', collocation: 'delegate routine tasks', example: 'Effective leaders know when to delegate administrative duties.', topic: 'Office & HR' },
-  { id: 'v-15', word: 'stipend', ipa: '/ˈstaɪ.pend/', pos: 'n', meaning: 'khoản phụ cấp, trợ cấp', collocation: 'commuting / housing stipend', example: 'Full-time staff receive a monthly commuting stipend for public transit.', topic: 'Office & HR' },
-  { id: 'v-16', word: 'vacant', ipa: '/ˈveɪ.kənt/', pos: 'adj', meaning: 'trống (vị trí việc làm / phòng)', collocation: 'fill a vacant position', example: 'HR posted an internal notice to fill two vacant analyst roles.', topic: 'Office & HR' },
-  { id: 'v-17', word: 'mandatory', ipa: '/ˈmæn.də.tɔːr.i/', pos: 'adj', meaning: 'bắt buộc', collocation: 'mandatory orientation / safety briefing', example: 'Attendance at Friday\'s cybersecurity workshop is mandatory.', topic: 'Office & HR' },
-  { id: 'v-18', word: 'incentive', ipa: '/ɪnˈsen.tɪv/', pos: 'n', meaning: 'động lực, khoản thưởng khuyến khích', collocation: 'financial / performance incentive', example: 'The company introduced a referral incentive to attract senior engineers.', topic: 'Office & HR' },
-  { id: 'v-19', word: 'tentative', ipa: '/ˈten.tə.tɪv/', pos: 'adj', meaning: 'dự kiến, tạm thời (chưa chốt)', collocation: 'tentative schedule / agenda', example: 'Please review the tentative itinerary and suggest any adjustments.', topic: 'Office & HR' },
-  { id: 'v-20', word: 'oversee', ipa: '/ˌoʊ.vərˈsiː/', pos: 'v', meaning: 'giám sát, quản lý trực tiếp', collocation: 'oversee daily operations', example: 'Ms. Cho was promoted to oversee all Southeast Asian branches.', topic: 'Office & HR' },
-
-  // Finance & Budget (10)
-  { id: 'v-21', word: 'reimburse', ipa: '/ˌriː.ɪmˈbɜːrs/', pos: 'v', meaning: 'hoàn trả (chi phí công tác)', collocation: 'reimburse travel expenses', example: 'Accounting will reimburse approved lodging costs upon receipt.', topic: 'Finance & Budget' },
-  { id: 'v-22', word: 'allocate', ipa: '/ˈæl.ə.keɪt/', pos: 'v', meaning: 'phân bổ (ngân sách / nguồn lực)', collocation: 'allocate funds to a project', example: 'Management allocated additional funding to modernize lab equipment.', topic: 'Finance & Budget' },
-  { id: 'v-23', word: 'discrepancy', ipa: '/dɪˈskrep.ən.si/', pos: 'n', meaning: 'sự sai lệch, chênh lệch (số liệu)', collocation: 'investigate a billing discrepancy', example: 'The auditor spotted a minor discrepancy in the third-quarter ledger.', topic: 'Finance & Budget' },
-  { id: 'v-24', word: 'overhead', ipa: '/ˌoʊ.vərˈhed/', pos: 'n', meaning: 'chi phí vận hành cố định', collocation: 'reduce overhead costs', example: 'Consolidating two regional warehouses significantly lowered overhead.', topic: 'Finance & Budget' },
-  { id: 'v-25', word: 'itemized', ipa: '/ˈaɪ.tə.maɪzd/', pos: 'adj', meaning: 'được liệt kê chi tiết từng khoản', collocation: 'itemized receipt / quotation', example: 'Please attach an itemized invoice for every vendor purchase.', topic: 'Finance & Budget' },
-  { id: 'v-26', word: 'outstanding', ipa: '/ˌaʊtˈstæn.dɪŋ/', pos: 'adj', meaning: 'còn tồn đọng chưa thanh toán / xuất sắc', collocation: 'settle an outstanding balance', example: 'Clients with an outstanding balance over 30 days receive a reminder.', topic: 'Finance & Budget' },
-  { id: 'v-27', word: 'waive', ipa: '/weɪv/', pos: 'v', meaning: 'miễn giảm (lệ phí / điều kiện)', collocation: 'waive the registration / late fee', example: 'The hotel agreed to waive the cancellation fee due to severe weather.', topic: 'Finance & Budget' },
-  { id: 'v-28', word: 'deficit', ipa: '/ˈdef.ə.sɪt/', pos: 'n', meaning: 'thâm hụt (ngân sách)', collocation: 'budget deficit / trade deficit', example: 'Higher subscription renewals helped eliminate last year\'s deficit.', topic: 'Finance & Budget' },
-  { id: 'v-29', word: 'audit', ipa: '/ˈɔː.dɪt/', pos: 'n/v', meaning: 'kiểm toán / kiểm tra sổ sách', collocation: 'conduct an internal audit', example: 'External accountants will conduct our annual financial audit next week.', topic: 'Finance & Budget' },
-  { id: 'v-30', word: 'fluctuate', ipa: '/ˈflʌk.tʃu.eɪt/', pos: 'v', meaning: 'biến động, dao động', collocation: 'prices fluctuate seasonally', example: 'Fuel surcharges fluctuate according to international oil markets.', topic: 'Finance & Budget' },
-
-  // Marketing & Sales (10)
-  { id: 'v-31', word: 'unveil', ipa: '/ʌnˈveɪl/', pos: 'v', meaning: 'ra mắt, công bố sản phẩm mới', collocation: 'unveil a new product line', example: 'Solstice Tech will unveil its solar battery line at the Berlin expo.', topic: 'Marketing & Sales' },
-  { id: 'v-32', word: 'demographic', ipa: '/ˌdem.əˈɡræf.ɪk/', pos: 'n/adj', meaning: 'nhóm khách hàng mục tiêu / nhân khẩu học', collocation: 'target a younger demographic', example: 'The campaign was redesigned to appeal to a broader demographic.', topic: 'Marketing & Sales' },
-  { id: 'v-33', word: 'patron', ipa: '/ˈpeɪ.trən/', pos: 'n', meaning: 'khách hàng thường xuyên (nhà hàng/thư viện)', collocation: 'loyal patrons / museum patrons', example: 'Library patrons may reserve study rooms up to seven days ahead.', topic: 'Marketing & Sales' },
-  { id: 'v-34', word: 'redeem', ipa: '/rɪˈdiːm/', pos: 'v', meaning: 'quy đổi (phiếu giảm giá / điểm thưởng)', collocation: 'redeem a voucher / coupon', example: 'Loyalty points may be redeemed for complimentary domestic flights.', topic: 'Marketing & Sales' },
-  { id: 'v-35', word: 'prominent', ipa: '/ˈprɑː.mə.nənt/', pos: 'adj', meaning: 'nổi bật, uy tín, dễ thấy', collocation: 'prominent display / prominent architect', example: 'Seasonal merchandise should be placed in a prominent storefront display.', topic: 'Marketing & Sales' },
-  { id: 'v-36', word: 'outperform', ipa: '/ˌaʊt.pərˈfɔːrm/', pos: 'v', meaning: 'vượt trội hơn (đối thủ / kỳ vọng)', collocation: 'outperform competitors / projections', example: 'Our eco-friendly detergent outperformed competing brands in lab tests.', topic: 'Marketing & Sales' },
-  { id: 'v-37', word: 'complimentary', ipa: '/ˌkɑːm.pləˈmen.tər.i/', pos: 'adj', meaning: 'miễn phí (tặng kèm)', collocation: 'complimentary sample / shuttle', example: 'All trade-show registrants receive a complimentary tote bag.', topic: 'Marketing & Sales' },
-  { id: 'v-38', word: 'lucrative', ipa: '/ˈluː.krə.tɪv/', pos: 'adj', meaning: 'sinh lời cao, béo bở', collocation: 'lucrative market / contract', example: 'Securing the airline catering deal proved highly lucrative.', topic: 'Marketing & Sales' },
-  { id: 'v-39', word: 'merchandise', ipa: '/ˈmɜːr.tʃən.daɪs/', pos: 'n (uncount)', meaning: 'hàng hóa bán lẻ (không đếm được!)', collocation: 'return defective merchandise', example: 'Clearance merchandise is not eligible for cash refunds.', topic: 'Marketing & Sales' },
-  { id: 'v-40', word: 'endorsement', ipa: '/ɪnˈdɔːrs.mənt/', pos: 'n', meaning: 'sự chứng thực / quảng cáo đại diện', collocation: 'celebrity endorsement', example: 'Positive industry endorsements boosted early pre-orders by 30%.', topic: 'Marketing & Sales' },
-
-  // Travel & Events (10)
-  { id: 'v-41', word: 'itinerary', ipa: '/aɪˈtɪn.ə.rer.i/', pos: 'n', meaning: 'lịch trình chuyến đi', collocation: 'finalize a travel itinerary', example: 'The agency emailed the updated flight itinerary to Dr. Rivera.', topic: 'Travel & Events' },
-  { id: 'v-42', word: 'accommodations', ipa: '/əˌkɑː.məˈdeɪ.ʃənz/', pos: 'n (pl)', meaning: 'chỗ ở, phòng khách sạn', collocation: 'book hotel accommodations', example: 'Discounted accommodations are available at the Harbor Inn.', topic: 'Travel & Events' },
-  { id: 'v-43', word: 'adjacent', ipa: '/əˈdʒeɪ.sənt/', pos: 'adj', meaning: 'liền kề, ngay sát bên', collocation: 'adjacent to the station', example: 'The convention hall sits directly adjacent to the central subway hub.', topic: 'Travel & Events' },
-  { id: 'v-44', word: 'venue', ipa: '/ˈven.juː/', pos: 'n', meaning: 'địa điểm tổ chức sự kiện', collocation: 'select / relocate to an alternate venue', example: 'Because ticket demand surged, organizers chose a larger venue.', topic: 'Travel & Events' },
-  { id: 'v-45', word: 'refreshments', ipa: '/rɪˈfreʃ.mənts/', pos: 'n (pl)', meaning: 'đồ ăn nhẹ và thức uống', collocation: 'light refreshments will be served', example: 'Complimentary refreshments will be served during the afternoon break.', topic: 'Travel & Events' },
-  { id: 'v-46', word: 'keynote', ipa: '/ˈkiː.noʊt/', pos: 'adj/n', meaning: 'chủ đạo (bài phát biểu khai mạc)', collocation: 'deliver the keynote address', example: 'Renowned urban planner Sofia Alvarez will deliver the keynote address.', topic: 'Travel & Events' },
-  { id: 'v-47', word: 'commence', ipa: '/kəˈmens/', pos: 'v', meaning: 'bắt đầu, khởi công (trang trọng)', collocation: 'commence promptly at 9 A.M.', example: 'The opening ceremony will commence promptly at 9:00 A.M.', topic: 'Travel & Events' },
-  { id: 'v-48', word: 'excursion', ipa: '/ɪkˈskɜːr.ʒən/', pos: 'n', meaning: 'chuyến tham quan ngắn ngày', collocation: 'guided harbor excursion', example: 'Conference spouses may join a guided excursion to the botanical gardens.', topic: 'Travel & Events' },
-  { id: 'v-49', word: 'capacity', ipa: '/kəˈpæs.ə.ti/', pos: 'n', meaning: 'sức chứa, công suất', collocation: 'at full capacity / seating capacity', example: 'Auditorium A has a maximum seating capacity of 250 guests.', topic: 'Travel & Events' },
-  { id: 'v-50', word: 'relocate', ipa: '/ˌriːˈloʊ.keɪt/', pos: 'v', meaning: 'chuyển địa điểm / dời trụ sở', collocation: 'relocate to a larger facility', example: 'Tomorrow\'s seminar has been relocated to Conference Room 3B.', topic: 'Travel & Events' },
-
-  // Logistics & Operations (10)
-  { id: 'v-51', word: 'expedite', ipa: '/ˈek.spə.daɪt/', pos: 'v', meaning: 'đẩy nhanh tiến độ (giao hàng / xử lý)', collocation: 'expedite a shipment / order', example: 'We upgraded to air freight to expedite the urgent replacement parts.', topic: 'Logistics & Operations' },
-  { id: 'v-52', word: 'inventory', ipa: '/ˈɪn.vən.tɔːr.i/', pos: 'n', meaning: 'hàng tồn kho / bảng kiểm kê', collocation: 'conduct an inventory audit', example: 'Automated scanners help staff track warehouse inventory in real time.', topic: 'Logistics & Operations' },
-  { id: 'v-53', word: 'malfunction', ipa: '/ˌmælˈfʌŋk.ʃən/', pos: 'n/v', meaning: 'trục trặc kỹ thuật, hỏng hóc', collocation: 'equipment malfunction', example: 'A conveyor belt malfunction briefly halted packaging on Line 2.', topic: 'Logistics & Operations' },
-  { id: 'v-54', word: 'consignment', ipa: '/kənˈsaɪn.mənt/', pos: 'n', meaning: 'lô hàng gửi đi', collocation: 'inspect a consignment of goods', example: 'The morning consignment of organic produce arrived ahead of schedule.', topic: 'Logistics & Operations' },
-  { id: 'v-55', word: 'renovation', ipa: '/ˌren.əˈveɪ.ʃən/', pos: 'n', meaning: 'sự cải tạo, nâng cấp tòa nhà', collocation: 'undergo extensive renovations', example: 'The west lobby will remain closed while undergoing renovations.', topic: 'Logistics & Operations' },
-  { id: 'v-56', word: 'backordered', ipa: '/ˈbækˌɔːr.dərd/', pos: 'adj', meaning: 'tạm hết hàng (đang chờ nhập bổ sung)', collocation: 'item is currently backordered', example: 'The stainless-steel kettle is backordered until August 15.', topic: 'Logistics & Operations' },
-  { id: 'v-57', word: 'perishable', ipa: '/ˈper.ɪ.ʃə.bəl/', pos: 'adj', meaning: 'dễ hư hỏng (thực phẩm tươi sống)', collocation: 'perishable goods / cargo', example: 'Perishable ingredients are transported in refrigerated trucks.', topic: 'Logistics & Operations' },
-  { id: 'v-58', word: 'streamline', ipa: '/ˈstriːm.laɪn/', pos: 'v', meaning: 'tinh giản, tối ưu hóa quy trình', collocation: 'streamline workflow / customs clearance', example: 'Digital forms streamlined the vendor onboarding process.', topic: 'Logistics & Operations' },
-  { id: 'v-59', word: 'outage', ipa: '/ˈaʊ.tɪdʒ/', pos: 'n', meaning: 'sự cố mất điện / gián đoạn mạng', collocation: 'scheduled network / power outage', example: 'Backup generators kept hospital servers running during the power outage.', topic: 'Logistics & Operations' },
-  { id: 'v-60', word: 'inspect', ipa: '/ɪnˈspekt/', pos: 'v', meaning: 'kiểm tra kỹ lưỡng, thanh tra', collocation: 'inspect merchandise for defects', example: 'Quality assurance technicians inspect every batch prior to sealing.', topic: 'Logistics & Operations' },
+  ...VOCAB_UNITS_01_06,
+  ...VOCAB_UNITS_07_12,
+  ...VOCAB_UNITS_13_18,
+  ...VOCAB_UNITS_19_24,
 ];
 
 /* ==================== KHỞI ĐỘNG LISTENING (PART 1, PART 2 & ĐỒNG ÂM) ==================== */
