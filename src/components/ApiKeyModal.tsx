@@ -12,7 +12,12 @@ import {
   Wifi,
   X,
 } from 'lucide-react';
-import { GEMINI_MODEL, testGeminiConnection } from '../services/geminiService';
+import {
+  GEMINI_MODEL_CANDIDATES,
+  getActiveGeminiModel,
+  setActiveGeminiModel,
+  testGeminiConnection,
+} from '../services/geminiService';
 
 interface ApiKeyModalProps {
   currentKey: string;
@@ -26,6 +31,7 @@ export const ApiKeyModal: React.FC<ApiKeyModalProps> = ({
   onClose,
 }) => {
   const [value, setValue] = useState(currentKey);
+  const [selectedModel, setSelectedModel] = useState<string>(() => getActiveGeminiModel());
   const [showKey, setShowKey] = useState(false);
   const [testing, setTesting] = useState(false);
   const [testResult, setTestResult] = useState<{
@@ -45,8 +51,12 @@ export const ApiKeyModal: React.FC<ApiKeyModalProps> = ({
     }
     setTesting(true);
     setTestResult(null);
+    setActiveGeminiModel(selectedModel);
     try {
       const res = await testGeminiConnection(trimmed);
+      if (res.usedModel) {
+        setSelectedModel(res.usedModel);
+      }
       setTestResult({ ok: res.ok, message: res.message });
     } finally {
       setTesting(false);
@@ -55,6 +65,7 @@ export const ApiKeyModal: React.FC<ApiKeyModalProps> = ({
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
+    setActiveGeminiModel(selectedModel);
     onSave(value.trim());
     setSavedNotice(true);
     setTimeout(() => {
@@ -78,7 +89,7 @@ export const ApiKeyModal: React.FC<ApiKeyModalProps> = ({
               <p className="text-[11px] text-slate-500 dark:text-slate-400">
                 SDK chính thức <code className="font-mono">@google/genai</code> • Model{' '}
                 <code className="font-mono text-indigo-600 dark:text-indigo-400">
-                  {GEMINI_MODEL}
+                  {selectedModel}
                 </code>
               </p>
             </div>
@@ -128,7 +139,7 @@ export const ApiKeyModal: React.FC<ApiKeyModalProps> = ({
               </button>
             </div>
 
-            <div className="mt-2.5 flex items-center gap-2">
+            <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
               <button
                 type="button"
                 disabled={testing || !value.trim()}
@@ -142,6 +153,23 @@ export const ApiKeyModal: React.FC<ApiKeyModalProps> = ({
                 )}
                 {testing ? 'Đang kiểm tra kết nối...' : 'Kiểm tra kết nối'}
               </button>
+
+              <select
+                value={selectedModel}
+                onChange={(e) => {
+                  setSelectedModel(e.target.value);
+                  setActiveGeminiModel(e.target.value);
+                  setTestResult(null);
+                }}
+                aria-label="Chọn model Gemini"
+                className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-2.5 py-1.5 font-mono text-[11px] font-semibold text-slate-700 dark:text-slate-200 focus:border-indigo-500 focus:outline-none"
+              >
+                {Array.from(new Set([selectedModel, ...GEMINI_MODEL_CANDIDATES])).map((m) => (
+                  <option key={m} value={m}>
+                    {m}
+                  </option>
+                ))}
+              </select>
             </div>
           </div>
 

@@ -17,7 +17,142 @@ import type {
 import { cacheExplanation, getCachedExplanation } from '../db/storage';
 import { PART_PACING_RULES } from '../utils/etsScoring';
 
-export const GEMINI_MODEL = 'gemini-2.5-flash';
+export const GEMINI_MODEL = 'gemini-3.5-flash-lite';
+
+export const GEMINI_MODEL_CANDIDATES = [
+  'gemini-3.5-flash-lite',
+  'gemini-3.5-flash',
+  'gemini-3-flash-preview',
+  'gemini-2.5-flash-lite',
+  'gemini-2.5-flash',
+] as const;
+
+const ACTIVE_MODEL_STORAGE_KEY = 'toeic_800_active_gemini_model_v1';
+
+export function getActiveGeminiModel(): string {
+  try {
+    const saved = localStorage.getItem(ACTIVE_MODEL_STORAGE_KEY)?.trim();
+    if (saved) return saved;
+  } catch {
+    // ignore storage errors
+  }
+  return GEMINI_MODEL;
+}
+
+export function setActiveGeminiModel(modelName: string): void {
+  const cleaned = modelName.replace(/^models\//, '').trim();
+  if (!cleaned) return;
+  try {
+    localStorage.setItem(ACTIVE_MODEL_STORAGE_KEY, cleaned);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function isModelUnavailableError(err: unknown): boolean {
+  const msg = (
+    err instanceof Error
+      ? err.message
+      : typeof err === 'string'
+        ? err
+        : JSON.stringify(err)
+  ).toLowerCase();
+  return (
+    msg.includes('404') ||
+    msg.includes('not_found') ||
+    msg.includes('no longer available') ||
+    msg.includes('is not found for api version') ||
+    msg.includes('not supported for generatecontent')
+  );
+}
+
+type GenerateRequestWithoutModel = Omit<
+  Parameters<GoogleGenAI['models']['generateContent']>[0],
+  'model'
+>;
+
+/**
+ * Calls Gemini `generateContent` using the active model, automatically falling back across
+ * newer Flash models (and dynamic `models.list()` discovery) if Google retires a model (HTTP 404).
+ */
+async function generateWithFallback(
+  ai: GoogleGenAI,
+  request: GenerateRequestWithoutModel
+): Promise<{
+  response: Awaited<ReturnType<GoogleGenAI['models']['generateContent']>>;
+  usedModel: string;
+}> {
+  const preferred = getActiveGeminiModel();
+  const tried = new Set<string>();
+  const queue: string[] = [
+    preferred,
+    ...GEMINI_MODEL_CANDIDATES.filter((m) => m !== preferred),
+  ];
+
+  let lastErr: unknown;
+
+  for (const model of queue) {
+    if (tried.has(model)) continue;
+    tried.add(model);
+    try {
+      const response = await ai.models.generateContent({
+        model,
+        ...request,
+      });
+      if (model !== preferred) {
+        setActiveGeminiModel(model);
+      }
+      return { response, usedModel: model };
+    } catch (err) {
+      lastErr = err;
+      if (!isModelUnavailableError(err)) {
+        throw err;
+      }
+    }
+  }
+
+  // Last resort: query the user's live model catalog for any available Gemini Flash model
+  try {
+    const pager = await ai.models.list();
+    const discovered: string[] = [];
+    for await (const m of pager) {
+      const rawName = (m.name ?? '').replace(/^models\//, '');
+      if (
+        rawName.startsWith('gemini-') &&
+        rawName.includes('flash') &&
+        !rawName.includes('image') &&
+        !rawName.includes('tts') &&
+        !rawName.includes('live') &&
+        !tried.has(rawName)
+      ) {
+        discovered.push(rawName);
+      }
+    }
+    // Prefer highest version / newest flash models first
+    discovered.sort((a, b) => b.localeCompare(a));
+
+    for (const model of discovered.slice(0, 4)) {
+      tried.add(model);
+      try {
+        const response = await ai.models.generateContent({
+          model,
+          ...request,
+        });
+        setActiveGeminiModel(model);
+        return { response, usedModel: model };
+      } catch (err) {
+        lastErr = err;
+        if (!isModelUnavailableError(err)) {
+          throw err;
+        }
+      }
+    }
+  } catch {
+    // Ignore models.list errors and surface the original generateContent error
+  }
+
+  throw lastErr;
+}
 
 const VALID_ERROR_TAGS: ErrorTagType[] = [
   'Word Form',
@@ -395,13 +530,13 @@ function parseJsonSafe<T>(text: string | undefined): T {
 export async function testGeminiConnection(apiKey: string): Promise<{
   ok: boolean;
   latencyMs: number;
+  usedModel?: string;
   message: string;
 }> {
   const started = performance.now();
   try {
     const ai = createClient(apiKey);
-    const res = await ai.models.generateContent({
-      model: GEMINI_MODEL,
+    const { response: res, usedModel } = await generateWithFallback(ai, {
       contents: 'Reply with exact JSON: {"status":"ok"}',
       config: {
         responseMimeType: 'application/json',
@@ -413,7 +548,8 @@ export async function testGeminiConnection(apiKey: string): Promise<{
       return {
         ok: true,
         latencyMs,
-        message: `Kết nối thành công tới ${GEMINI_MODEL} (${latencyMs}ms)!`,
+        usedModel,
+        message: `Kết nối thành công tới ${usedModel} (${latencyMs}ms)!`,
       };
     }
     return {
@@ -482,8 +618,7 @@ REQUIREMENTS:
 3. Return strictly valid JSON matching the schema.`;
 
   try {
-    const res = await ai.models.generateContent({
-      model: GEMINI_MODEL,
+    const { response: res } = await generateWithFallback(ai, {
       contents: prompt,
       config: {
         responseMimeType: 'application/json',
@@ -599,8 +734,7 @@ RULES:
       const base64Pdf = arrayBufferToBase64(chunkBytes);
 
       try {
-        const res = await ai.models.generateContent({
-          model: GEMINI_MODEL,
+        const { response: res } = await generateWithFallback(ai, {
           contents: [
             {
               inlineData: {
@@ -659,8 +793,7 @@ RULES:
       parts.push({ text: extractionInstruction });
 
       try {
-        const res = await ai.models.generateContent({
-          model: GEMINI_MODEL,
+        const { response: res } = await generateWithFallback(ai, {
           contents: parts,
           config: {
             responseMimeType: 'application/json',
@@ -761,8 +894,7 @@ RAW CONTENT:
 ${chunks[i]}`;
 
     try {
-      const res = await ai.models.generateContent({
-        model: GEMINI_MODEL,
+      const { response: res } = await generateWithFallback(ai, {
         contents: prompt,
         config: {
           responseMimeType: 'application/json',
@@ -895,8 +1027,7 @@ For each item provide:
 - example (1 authentic TOEIC-style business sentence using the word)`;
 
   try {
-    const res = await ai.models.generateContent({
-      model: GEMINI_MODEL,
+    const { response: res } = await generateWithFallback(ai, {
       contents: prompt,
       config: {
         responseMimeType: 'application/json',
@@ -946,8 +1077,7 @@ Include:
 - 3 realistic TOEIC Part 5 quickCheck questions (options A/B/C/D, correct letter, and concise Vietnamese explanation).`;
 
   try {
-    const res = await ai.models.generateContent({
-      model: GEMINI_MODEL,
+    const { response: res } = await generateWithFallback(ai, {
       contents: prompt,
       config: {
         responseMimeType: 'application/json',
@@ -1060,8 +1190,7 @@ RAW CONTENT:
 ${cleaned.slice(0, 14000)}`;
 
   try {
-    const res = await ai.models.generateContent({
-      model: GEMINI_MODEL,
+    const { response: res } = await generateWithFallback(ai, {
       contents: prompt,
       config: {
         responseMimeType: 'application/json',
@@ -1215,8 +1344,7 @@ YÊU CẦU ĐẦU RA JSON:
 5. paraphrases: Liệt kê 1 đến 3 cặp từ vựng/Paraphrase đắt giá nhất trong câu/bài này (source: từ trong câu hỏi/đáp án, target: từ tương đương trong bài/đồng nghĩa ETS, meaning: nghĩa tiếng Việt).`;
 
   try {
-    const res = await ai.models.generateContent({
-      model: GEMINI_MODEL,
+    const { response: res } = await generateWithFallback(ai, {
       contents: prompt,
       config: {
         responseMimeType: 'application/json',
@@ -1283,8 +1411,7 @@ RULES:
 - Return strictly valid JSON.`;
 
   try {
-    const res = await ai.models.generateContent({
-      model: GEMINI_MODEL,
+    const { response: res } = await generateWithFallback(ai, {
       contents: [
         {
           inlineData: {
@@ -1366,8 +1493,7 @@ DESIGN RULES:
 3. Return strictly valid JSON matching the schema.`;
 
   try {
-    const res = await ai.models.generateContent({
-      model: GEMINI_MODEL,
+    const { response: res } = await generateWithFallback(ai, {
       contents: prompt,
       config: {
         responseMimeType: 'application/json',
