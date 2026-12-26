@@ -1,0 +1,104 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    font-family: 'Inter', system-ui, -apple-system, sans-serif;
+  }
+
+  body {
+    @apply bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100;
+  }
+}
+
+/* Markdown styling for Part 6 & Part 7 authentic TOEIC passages (emails, tables, memos, chats) */
+.toeic-markdown {
+  @apply text-[15px] leading-7 text-slate-800 dark:text-slate-200;
+}
+
+.toeic-markdown h1,
+.toeic-markdown h2,
+.toeic-markdown h3,
+.toeic-markdown h4 {
+  @apply font-bold text-slate-900 dark:text-white mt-4 mb-2 first:mt-0;
+}
+
+.toeic-markdown h2 {
+  @apply text-lg tracking-tight border-b border-slate-200 dark:border-slate-700 pb-1.5;
+}
+
+.toeic-markdown h3 {
+  @apply text-base;
+}
+
+.toeic-markdown p {
+  @apply my-2.5;
+}
+
+.toeic-markdown ul,
+.toeic-markdown ol {
+  @apply my-2.5 pl-6 space-y-1;
+}
+
+.toeic-markdown ul {
+  @apply list-disc;
+}
+
+.toeic-markdown ol {
+  @apply list-decimal;
+}
+
+.toeic-markdown blockquote {
+  @apply border-l-4 border-indigo-400 dark:border-indigo-500 bg-slate-100/80 dark:bg-slate-800/60 px-4 py-2.5 my-3 rounded-r-lg text-slate-700 dark:text-slate-300;
+}
+
+.toeic-markdown table {
+  @apply w-full border-collapse my-3 text-sm rounded-lg overflow-hidden border border-slate-300 dark:border-slate-700;
+}
+
+.toeic-markdown thead {
+  @apply bg-slate-100 dark:bg-slate-800/90;
+}
+
+.toeic-markdown th {
+  @apply text-left font-semibold px-3 py-2 border border-slate-300 dark:border-slate-700 text-slate-900 dark:text-slate-100;
+}
+
+.toeic-markdown td {
+  @apply px-3 py-2 border border-slate-200 dark:border-slate-700/80 align-top;
+}
+
+.toeic-markdown hr {
+  @apply my-4 border-slate-200 dark:border-slate-700;
+}
+
+.toeic-markdown strong {
+  @apply font-semibold text-slate-950 dark:text-white;
+}
+
+.toeic-markdown code {
+  @apply font-mono text-xs bg-slate-100 dark:bg-slate-800 px-1.5 py-0.5 rounded;
+}
+
+.toeic-highlight {
+  @apply bg-amber-200/90 dark:bg-amber-400/35 text-slate-950 dark:text-amber-100 rounded-sm px-0.5 cursor-pointer transition-colors hover:bg-amber-300 dark:hover:bg-amber-400/50;
+}
+
+/* Custom sleek scrollbars */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  @apply bg-slate-300 dark:bg-slate-700 rounded-full;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  @apply bg-slate-400 dark:bg-slate-600;
+}
