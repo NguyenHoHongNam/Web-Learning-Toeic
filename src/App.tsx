@@ -4,6 +4,7 @@ import {
   BookOpen,
   BookOpenCheck,
   CalendarDays,
+  Database,
   GraduationCap,
   KeyRound,
   Moon,
@@ -29,6 +30,7 @@ import {
   deleteCustomLesson,
   deleteCustomVocab,
   deleteExam,
+  deleteFlashcard,
   getActiveSession,
   getAllAttempts,
   getAllCustomLessons,
@@ -43,11 +45,14 @@ import {
   saveExam,
   saveFlashcard,
   saveMediaBlob,
+  saveStudyProgress,
   saveUserSettings,
   seedOfflineExams,
+  updateMistake,
 } from './db/storage';
 import { OFFLINE_MOCK_EXAMS } from './data/offlineMockData';
 import { createNewFlashcard } from './utils/srsAlgorithm';
+import { getTodayIsoDate, markTodayCompleted } from './utils/roadmapEngine';
 import { ExamHubView } from './components/ExamHubView';
 import { ExamImportStudio } from './components/ExamImportStudio';
 import { StartExamModal } from './components/StartExamModal';
@@ -56,10 +61,9 @@ import { ExamResultsView } from './components/ExamResultsView';
 import { TacticsView } from './components/TacticsView';
 import { StudyCenterView } from './components/StudyCenterView';
 import { ApiKeyModal } from './components/ApiKeyModal';
-import {
-  MistakesPhasePlaceholder,
-  RoadmapPhasePlaceholder,
-} from './components/PhasePlaceholderView';
+import { BackupModal } from './components/BackupModal';
+import { RoadmapView } from './components/RoadmapView';
+import { MistakesAndSrsView } from './components/MistakesAndSrsView';
 
 type ActiveScreen =
   | { view: 'tab' }
@@ -86,7 +90,9 @@ export function App() {
   // Modals & Drawer
   const [examToConfigure, setExamToConfigure] = useState<ExamSet | null>(null);
   const [showApiKeyModal, setShowApiKeyModal] = useState(false);
+  const [showBackupModal, setShowBackupModal] = useState(false);
   const [showTacticsDrawer, setShowTacticsDrawer] = useState(false);
+  const [mistakesInitialSubTab, setMistakesInitialSubTab] = useState<'mistakes' | 'srs'>('mistakes');
 
   // Sync Dark/Light mode with <html class="dark">
   useEffect(() => {
@@ -283,6 +289,11 @@ export function App() {
     await refreshData();
   };
 
+  const handleUpdateExam = async (updated: ExamSet) => {
+    await saveExam(updated);
+    setExams((prev) => prev.map((e) => (e.id === updated.id ? updated : e)));
+  };
+
   const handleAttachAudioToExam = async (exam: ExamSet, audioFile: File) => {
     const audioBlobId = `audio_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     await saveMediaBlob({
@@ -292,8 +303,18 @@ export function App() {
       name: audioFile.name,
       createdAt: Date.now(),
     });
-    await saveExam({ ...exam, audioBlobId });
+    const updatedExam = { ...exam, audioBlobId };
+    await saveExam(updatedExam);
     await refreshData();
+    setScreen((prev) => {
+      if (prev.view === 'exam_room' && prev.exam.id === exam.id) {
+        return { ...prev, exam: updatedExam };
+      }
+      if (prev.view === 'exam_results' && prev.exam.id === exam.id) {
+        return { ...prev, exam: updatedExam };
+      }
+      return prev;
+    });
   };
 
   const handleResumeSession = () => {
@@ -318,8 +339,44 @@ export function App() {
     attempt: ExamAttempt,
     activeGroups: QuestionGroup[]
   ) => {
+    // Automatically credit today's streak when completing an exam
+    const curProgress = await getStudyProgress();
+    const today = getTodayIsoDate();
+    if (!curProgress.completedDays[today]) {
+      const totalQ = Object.values(attempt.partStats).reduce(
+        (sum, s) => sum + (s?.total ?? 0),
+        0
+      );
+      const nextProgress = markTodayCompleted(
+        curProgress,
+        totalQ >= 12 ? 'full' : 'micro',
+        false
+      );
+      await saveStudyProgress(nextProgress);
+    }
     await refreshData();
     setScreen({ view: 'exam_results', exam, attempt, activeGroups });
+  };
+
+  const handleSaveStudyProgress = async (next: StudyProgress) => {
+    await saveStudyProgress(next);
+    setStudyProgress(next);
+  };
+
+  const handleUpdateMistake = async (record: MistakeRecord) => {
+    await updateMistake(record);
+    setMistakes((prev) => prev.map((m) => (m.id === record.id ? record : m)));
+  };
+
+  const handleSaveSingleFlashcard = async (card: Flashcard) => {
+    await saveFlashcard(card);
+    const updated = await getAllFlashcards();
+    setFlashcards(updated);
+  };
+
+  const handleDeleteSingleFlashcard = async (id: string) => {
+    await deleteFlashcard(id);
+    setFlashcards((prev) => prev.filter((c) => c.id !== id));
   };
 
   const navItems: {
@@ -423,7 +480,7 @@ export function App() {
             </nav>
           )}
 
-          {/* Right Controls: Quick Tactics Drawer + API Key + Dark Mode */}
+          {/* Right Controls: Quick Tactics Drawer + Backup + API Key + Dark Mode */}
           <div className="flex items-center gap-1.5 sm:gap-2">
             <button
               type="button"
@@ -433,6 +490,16 @@ export function App() {
             >
               <BookMarked className="h-3.5 w-3.5 text-indigo-500" />
               <span className="hidden xl:inline">Cẩm nang 800+</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setShowBackupModal(true)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800/80 px-2.5 sm:px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+              title="Sao lưu / Khôi phục dữ liệu JSON an toàn"
+            >
+              <Database className="h-3.5 w-3.5 text-emerald-500" />
+              <span className="hidden lg:inline">Sao lưu</span>
             </button>
 
             <button
@@ -492,17 +559,24 @@ export function App() {
             savedFlashcards={flashcards}
             onSaveParaphraseToSrs={handleSaveParaphraseToSrs}
             onHideBriefingPart={handleHideBriefingPart}
+            onUpdateExam={handleUpdateExam}
+            onAttachAudioToExam={handleAttachAudioToExam}
+            onOpenApiKeyModal={() => setShowApiKeyModal(true)}
             onExit={() => void handleExitExamRoom()}
-            onSubmitComplete={(attempt, activeGroups) =>
-              void handleExamSubmitComplete(screen.exam, attempt, activeGroups)
+            onSubmitComplete={(attempt, activeGroups, updatedExam) =>
+              void handleExamSubmitComplete(updatedExam, attempt, activeGroups)
             }
           />
         ) : screen.view === 'exam_results' ? (
           <ExamResultsView
+            exam={screen.exam}
             attempt={screen.attempt}
             activeGroups={screen.activeGroups}
+            apiKey={settings.apiKey}
             savedFlashcards={flashcards}
             onSaveParaphraseToSrs={handleSaveParaphraseToSrs}
+            onOpenApiKeyModal={() => setShowApiKeyModal(true)}
+            onAttachAudioToExam={handleAttachAudioToExam}
             onBackToList={() => setScreen({ view: 'tab' })}
             onRetake={() => setExamToConfigure(screen.exam)}
           />
@@ -556,15 +630,38 @@ export function App() {
             savedFlashcards={flashcards}
             onSaveParaphraseToSrs={handleSaveParaphraseToSrs}
           />
-        ) : activeTab === 'roadmap' ? (
-          <RoadmapPhasePlaceholder
+        ) : activeTab === 'roadmap' && studyProgress ? (
+          <RoadmapView
             progress={studyProgress}
-            attemptsCount={attempts.length}
-          />
-        ) : (
-          <MistakesPhasePlaceholder
+            attempts={attempts}
+            exams={exams}
             mistakes={mistakes}
             flashcards={flashcards}
+            apiKey={settings.apiKey}
+            onSaveProgress={handleSaveStudyProgress}
+            onSelectExamToStart={(exam) => setExamToConfigure(exam)}
+            onStartGeneratedExam={handleStartGeneratedDrill}
+            onOpenImportStudio={() => setScreen({ view: 'import_studio' })}
+            onGoToMistakes={(sub) => {
+              setMistakesInitialSubTab(sub ?? 'mistakes');
+              setActiveTab('mistakes');
+            }}
+            onGoToStudy={() => setActiveTab('study')}
+            onOpenApiKeyModal={() => setShowApiKeyModal(true)}
+          />
+        ) : (
+          <MistakesAndSrsView
+            initialSubTab={mistakesInitialSubTab}
+            mistakes={mistakes}
+            flashcards={flashcards}
+            exams={exams}
+            apiKey={settings.apiKey}
+            onUpdateMistake={handleUpdateMistake}
+            onSaveFlashcard={handleSaveSingleFlashcard}
+            onDeleteFlashcard={handleDeleteSingleFlashcard}
+            onSaveParaphraseToSrs={handleSaveParaphraseToSrs}
+            onStartCustomExam={handleStartGeneratedDrill}
+            onOpenApiKeyModal={() => setShowApiKeyModal(true)}
             onGoToTactics={() => setActiveTab('tactics')}
           />
         )}
@@ -619,6 +716,22 @@ export function App() {
           currentKey={settings.apiKey}
           onSave={handleSaveApiKey}
           onClose={() => setShowApiKeyModal(false)}
+        />
+      )}
+
+      {/* Text-Only JSON Backup & Restore Modal */}
+      {showBackupModal && (
+        <BackupModal
+          stats={{
+            exams: exams.length,
+            attempts: attempts.length,
+            mistakes: mistakes.length,
+            flashcards: flashcards.length,
+            customVocab: customVocab.length,
+            customLessons: customLessons.length,
+          }}
+          onImported={refreshData}
+          onClose={() => setShowBackupModal(false)}
         />
       )}
 

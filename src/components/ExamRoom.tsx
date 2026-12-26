@@ -12,11 +12,15 @@ import {
   Flag,
   Headphones,
   Keyboard,
+  Loader2,
   Pause,
   Play,
   Plus,
+  RefreshCw,
+  Repeat,
   RotateCcw,
   Send,
+  Sparkles,
   Square,
   Strikethrough,
   Timer,
@@ -25,7 +29,9 @@ import {
 } from 'lucide-react';
 import type {
   ActiveSession,
+  AIExplanation,
   AnswerOption,
+  AudioScriptLine,
   ExamAttempt,
   ExamSet,
   Flashcard,
@@ -43,13 +49,17 @@ import {
 } from '../utils/etsScoring';
 import {
   clearActiveSession,
+  getCachedExplanation,
   getMediaBlob,
   saveActiveSession,
   saveAttempt,
   upsertMistake,
 } from '../db/storage';
+import { explainQuestionWithAI } from '../services/geminiService';
 import { playAudioScript, stopTts } from '../utils/ttsEngine';
+import { DictationPracticeBox } from './DictationPracticeBox';
 import { HighlightableMarkdown } from './HighlightableMarkdown';
+import { LocalAudioPlayer } from './LocalAudioPlayer';
 import { PrePartBriefing } from './PrePartBriefing';
 import { ShortcutsModal } from './ShortcutsModal';
 
@@ -65,8 +75,15 @@ interface ExamRoomProps {
     contextSentence?: string;
   }) => Promise<void>;
   onHideBriefingPart: (part: ToeicPart) => void;
+  onUpdateExam: (updatedExam: ExamSet) => Promise<void>;
+  onAttachAudioToExam: (exam: ExamSet, audioFile: File) => Promise<void>;
+  onOpenApiKeyModal: () => void;
   onExit: () => void;
-  onSubmitComplete: (attempt: ExamAttempt, activeGroups: QuestionGroup[]) => void;
+  onSubmitComplete: (
+    attempt: ExamAttempt,
+    activeGroups: QuestionGroup[],
+    updatedExam: ExamSet
+  ) => void;
 }
 
 interface FlatQuestionItem {
@@ -82,12 +99,21 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
   savedFlashcards,
   onSaveParaphraseToSrs,
   onHideBriefingPart,
+  onUpdateExam,
+  onAttachAudioToExam,
+  onOpenApiKeyModal,
   onExit,
   onSubmitComplete,
 }) => {
+  const [liveExam, setLiveExam] = useState<ExamSet>(exam);
+
+  useEffect(() => {
+    setLiveExam(exam);
+  }, [exam]);
+
   const activeGroups = useMemo(
-    () => exam.groups.filter((g) => initialSession.selectedParts.includes(g.part)),
-    [exam.groups, initialSession.selectedParts]
+    () => liveExam.groups.filter((g) => initialSession.selectedParts.includes(g.part)),
+    [liveExam.groups, initialSession.selectedParts]
   );
 
   const flatQuestions: FlatQuestionItem[] = useMemo(() => {
@@ -128,11 +154,20 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
   const [dismissedBriefingParts, setDismissedBriefingParts] = useState<ToeicPart[]>([]);
   const [revealedScriptGroupIds, setRevealedScriptGroupIds] = useState<string[]>([]);
 
-  // TTS Playback state
+  // TTS Playback + Line-Index A–B Loop + Dictation state
   const [ttsRate, setTtsRate] = useState<number>(settings.ttsRate || 1.0);
   const [isTtsPlaying, setIsTtsPlaying] = useState(false);
   const [activeScriptLineIdx, setActiveScriptLineIdx] = useState<number | null>(null);
+  const [ttsLoopStart, setTtsLoopStart] = useState<number | null>(null);
+  const [ttsLoopEnd, setTtsLoopEnd] = useState<number | null>(null);
+  const [isTtsLoopActive, setIsTtsLoopActive] = useState(false);
+  const [showDictation, setShowDictation] = useState(false);
   const ttsCancelRef = useRef<(() => void) | null>(null);
+
+  // Practice-mode AI Explanation state (backed by IndexedDB cache)
+  const [aiExplanations, setAiExplanations] = useState<Record<string, AIExplanation>>({});
+  const [explainingQId, setExplainingQId] = useState<string | null>(null);
+  const [explainError, setExplainError] = useState<string | null>(null);
 
   // Blob image resolution (for Part 1 imageBlobId stored in IndexedDB)
   const [resolvedBlobImageUrl, setResolvedBlobImageUrl] = useState<string | null>(null);
@@ -147,7 +182,7 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
     [savedFlashcards]
   );
 
-  // Reset passage tab & stop TTS when changing group
+  // Reset passage tab, dictation & stop TTS when changing group
   const prevGroupIdRef = useRef<string | undefined>(currentGroup?.id);
   useEffect(() => {
     if (prevGroupIdRef.current !== currentGroup?.id) {
@@ -157,8 +192,100 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
       ttsCancelRef.current = null;
       setIsTtsPlaying(false);
       setActiveScriptLineIdx(null);
+      setTtsLoopStart(null);
+      setTtsLoopEnd(null);
+      setIsTtsLoopActive(false);
+      setShowDictation(false);
     }
   }, [currentGroup?.id]);
+
+  // Load cached AI explanation for currentQuestion in Practice Mode
+  useEffect(() => {
+    if (!currentQuestion || currentQuestion.explanation || aiExplanations[currentQuestion.id]) {
+      return;
+    }
+    let active = true;
+    void getCachedExplanation(currentQuestion.id).then((cached) => {
+      if (active && cached) {
+        setAiExplanations((prev) => ({ ...prev, [currentQuestion.id]: cached }));
+      }
+    });
+    return () => {
+      active = false;
+    };
+  }, [currentQuestion, aiExplanations]);
+
+  // Clear explainError when switching questions
+  useEffect(() => {
+    setExplainError(null);
+  }, [currentQuestion?.id]);
+
+  // Handlers for LocalAudioPlayer group timestamps & AI transcript extraction
+  const handleUpdateGroupTiming = useCallback(
+    (groupId: string, startTime?: number, endTime?: number) => {
+      setLiveExam((prev) => {
+        const updated: ExamSet = {
+          ...prev,
+          groups: prev.groups.map((g) =>
+            g.id === groupId
+              ? { ...g, audioStartTime: startTime, audioEndTime: endTime }
+              : g
+          ),
+        };
+        void onUpdateExam(updated);
+        return updated;
+      });
+    },
+    [onUpdateExam]
+  );
+
+  const handleTranscriptExtracted = useCallback(
+    (groupId: string, script: AudioScriptLine[]) => {
+      setLiveExam((prev) => {
+        const updated: ExamSet = {
+          ...prev,
+          groups: prev.groups.map((g) =>
+            g.id === groupId ? { ...g, audioScript: script } : g
+          ),
+        };
+        void onUpdateExam(updated);
+        return updated;
+      });
+      setRevealedScriptGroupIds((prev) =>
+        prev.includes(groupId) ? prev : [...prev, groupId]
+      );
+    },
+    [onUpdateExam]
+  );
+
+  const handleExplainCurrentQuestion = useCallback(
+    async (forceRefresh = false) => {
+      if (!currentQuestion || !currentGroup) return;
+      if (!settings.apiKey.trim()) {
+        setExplainError('Chưa có Gemini API Key. Hãy nhập API Key để AI giải thích câu này.');
+        return;
+      }
+      setExplainError(null);
+      setExplainingQId(currentQuestion.id);
+      try {
+        const { explanation } = await explainQuestionWithAI(settings.apiKey, {
+          part: currentGroup.part,
+          question: currentQuestion,
+          userWrongAnswer: answers[currentQuestion.id],
+          passageTitle: currentGroup.passageTitle,
+          passages: currentGroup.passages,
+          audioScript: currentGroup.audioScript,
+          forceRefresh,
+        });
+        setAiExplanations((prev) => ({ ...prev, [currentQuestion.id]: explanation }));
+      } catch (err) {
+        setExplainError(err instanceof Error ? err.message : 'Lỗi gọi AI giải thích.');
+      } finally {
+        setExplainingQId(null);
+      }
+    },
+    [currentQuestion, currentGroup, settings.apiKey, answers]
+  );
 
   // Resolve imageBlobId if present on currentGroup
   useEffect(() => {
@@ -280,13 +407,14 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
     for (const group of activeGroups) {
       for (const q of group.questions) {
         const chosen = s.answers[q.id];
+        const resolvedExp = aiExplanations[q.id] ?? q.explanation;
         if (chosen && chosen !== q.correctAnswer) {
           await upsertMistake({
-            id: `m_${exam.id}_${q.id}`,
+            id: `m_${liveExam.id}_${q.id}`,
             questionId: q.id,
-            examId: exam.id,
+            examId: liveExam.id,
             part: group.part,
-            questionSnapshot: q,
+            questionSnapshot: resolvedExp ? { ...q, explanation: resolvedExp } : q,
             groupContextSnapshot: {
               passageTitle: group.passageTitle,
               passages: group.passages,
@@ -297,8 +425,8 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
               audioEndTime: group.audioEndTime,
             },
             userWrongAnswer: chosen,
-            errorTag: q.explanation?.errorTag,
-            explanation: q.explanation,
+            errorTag: resolvedExp?.errorTag,
+            explanation: resolvedExp,
             resolved: false,
             wrongCount: 1,
             lastWrongAt: Date.now(),
@@ -308,8 +436,16 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
     }
 
     await clearActiveSession();
-    onSubmitComplete(attempt, activeGroups);
-  }, [activeGroups, exam, initialSession.mode, initialSession.selectedParts, onSubmitComplete]);
+    onSubmitComplete(attempt, activeGroups, liveExam);
+  }, [
+    activeGroups,
+    aiExplanations,
+    exam,
+    liveExam,
+    initialSession.mode,
+    initialSession.selectedParts,
+    onSubmitComplete,
+  ]);
 
   // Global countdown + per-question stopwatch
   useEffect(() => {
@@ -345,27 +481,53 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
     return () => window.clearInterval(autosave);
   }, [persistSessionNow]);
 
-  // TTS helpers
+  // TTS helpers (with optional line-index A–B loop)
   const startPlayingScriptFrom = useCallback(
-    (startIdx: number) => {
+    (
+      startIdx: number,
+      overrideRange?: { endIndex?: number; loop?: boolean }
+    ) => {
       const script = currentGroup?.audioScript;
       if (!script || script.length === 0) return;
 
       ttsCancelRef.current?.();
       setIsTtsPlaying(true);
-      ttsCancelRef.current = playAudioScript(script, startIdx, ttsRate, {
-        onLineStart: (idx) => setActiveScriptLineIdx(idx),
-        onComplete: () => {
-          setIsTtsPlaying(false);
-          setActiveScriptLineIdx(null);
+
+      const useLoop = overrideRange
+        ? Boolean(overrideRange.loop)
+        : isTtsLoopActive && ttsLoopStart !== null && ttsLoopEnd !== null;
+      const effectiveStart =
+        overrideRange !== undefined
+          ? startIdx
+          : useLoop && ttsLoopStart !== null
+            ? ttsLoopStart
+            : startIdx;
+      const effectiveEnd =
+        overrideRange !== undefined
+          ? overrideRange.endIndex
+          : useLoop && ttsLoopEnd !== null
+            ? ttsLoopEnd
+            : undefined;
+
+      ttsCancelRef.current = playAudioScript(
+        script,
+        effectiveStart,
+        ttsRate,
+        {
+          onLineStart: (idx) => setActiveScriptLineIdx(idx),
+          onComplete: () => {
+            setIsTtsPlaying(false);
+            setActiveScriptLineIdx(null);
+          },
+          onError: () => {
+            setIsTtsPlaying(false);
+            setActiveScriptLineIdx(null);
+          },
         },
-        onError: () => {
-          setIsTtsPlaying(false);
-          setActiveScriptLineIdx(null);
-        },
-      });
+        { endIndex: effectiveEnd, loop: useLoop }
+      );
     },
-    [currentGroup?.audioScript, ttsRate]
+    [currentGroup?.audioScript, ttsRate, isTtsLoopActive, ttsLoopStart, ttsLoopEnd]
   );
 
   const togglePlayTts = useCallback(() => {
@@ -382,7 +544,7 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
     const script = currentGroup?.audioScript;
     if (!script || script.length === 0) return;
     const prevIdx = Math.max(0, (activeScriptLineIdx ?? 1) - 1);
-    startPlayingScriptFrom(prevIdx);
+    startPlayingScriptFrom(prevIdx, { loop: false });
   }, [currentGroup?.audioScript, activeScriptLineIdx, startPlayingScriptFrom]);
 
   // Selection, Strikethrough, Flag, Highlight actions
@@ -489,10 +651,20 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
       } else if (keyUpper === 'F') {
         e.preventDefault();
         toggleFlag(currentQuestion.id);
-      } else if (e.code === 'Space' && currentGroup && isListeningPart(currentGroup.part)) {
+      } else if (
+        e.code === 'Space' &&
+        currentGroup &&
+        isListeningPart(currentGroup.part) &&
+        !liveExam.audioBlobId
+      ) {
         e.preventDefault();
         togglePlayTts();
-      } else if (keyUpper === 'J' && currentGroup && isListeningPart(currentGroup.part)) {
+      } else if (
+        keyUpper === 'J' &&
+        currentGroup &&
+        isListeningPart(currentGroup.part) &&
+        !liveExam.audioBlobId
+      ) {
         e.preventDefault();
         stepBackTtsLine();
       }
@@ -506,6 +678,7 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
     isPaused,
     currentQuestion,
     currentGroup,
+    liveExam.audioBlobId,
     flatQuestions.length,
     selectAnswer,
     toggleFlag,
@@ -715,11 +888,25 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
                 </span>
               </div>
 
-              {/* Listening TTS Player (for Part 1-4) */}
-              {isListeningPart(currentGroup.part) && currentGroup.audioScript && (
+              {/* Listening Source #1: Local MP3 Audio Player (ETS/YBM/TNT attached MP3) */}
+              {isListeningPart(currentGroup.part) && liveExam.audioBlobId && (
+                <LocalAudioPlayer
+                  audioBlobId={liveExam.audioBlobId}
+                  group={currentGroup}
+                  apiKey={settings.apiKey}
+                  onUpdateGroupTiming={handleUpdateGroupTiming}
+                  onTranscriptExtracted={handleTranscriptExtracted}
+                  onAttachAudioFile={(file) => onAttachAudioToExam(liveExam, file)}
+                  onOpenApiKeyModal={onOpenApiKeyModal}
+                  keyboardActive={!isPaused && !showShortcuts && !showSubmitConfirm}
+                />
+              )}
+
+              {/* Listening Source #2: TTS Player + Line-Index A–B Loop + Interactive Transcript + Dictation */}
+              {isListeningPart(currentGroup.part) && currentGroup.audioScript && currentGroup.audioScript.length > 0 && (
                 <div className="rounded-2xl border border-sky-200 dark:border-sky-900/60 bg-gradient-to-br from-sky-50/80 to-white dark:from-sky-950/30 dark:to-slate-900 p-4 shadow-sm space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
                         onClick={togglePlayTts}
@@ -728,12 +915,12 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
                         {isTtsPlaying ? (
                           <>
                             <Square className="h-3.5 w-3.5 fill-current" />
-                            Dừng (Space)
+                            Dừng {!liveExam.audioBlobId ? '(Space)' : ''}
                           </>
                         ) : (
                           <>
                             <Play className="h-3.5 w-3.5 fill-current" />
-                            Phát Audio (Space)
+                            Phát TTS {!liveExam.audioBlobId ? '(Space)' : ''}
                           </>
                         )}
                       </button>
@@ -745,12 +932,12 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
                         title="Lùi 1 câu thoại (Phím J)"
                       >
                         <RotateCcw className="h-3.5 w-3.5" />
-                        Lùi 1 câu (J)
+                        Lùi 1 câu
                       </button>
 
                       <button
                         type="button"
-                        onClick={() => startPlayingScriptFrom(0)}
+                        onClick={() => startPlayingScriptFrom(0, { loop: false })}
                         className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700"
                       >
                         Nghe từ đầu
@@ -776,6 +963,87 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
                     </div>
                   </div>
 
+                  {/* Line-Index A–B Loop Bar for TTS */}
+                  {currentGroup.audioScript.length > 1 && (
+                    <div className="flex flex-wrap items-center gap-1.5 text-[11px] pt-1 border-t border-sky-200/60 dark:border-sky-900/50">
+                      <span className="inline-flex items-center gap-1 font-bold text-slate-600 dark:text-slate-300">
+                        <Repeat className={`h-3.5 w-3.5 ${isTtsLoopActive ? 'text-amber-500' : 'text-slate-400'}`} />
+                        Lặp dòng thoại A–B:
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const idx = activeScriptLineIdx ?? 0;
+                          setTtsLoopStart(idx);
+                          if (ttsLoopEnd !== null && ttsLoopEnd < idx) setTtsLoopEnd(idx);
+                        }}
+                        className={`rounded-lg border px-2 py-0.5 font-semibold ${
+                          ttsLoopStart !== null
+                            ? 'border-amber-400 bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-200'
+                            : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                        }`}
+                      >
+                        Đặt A {ttsLoopStart !== null ? `(Câu #${ttsLoopStart + 1})` : ''}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const idx = activeScriptLineIdx ?? currentGroup.audioScript!.length - 1;
+                          const a = ttsLoopStart !== null && ttsLoopStart <= idx ? ttsLoopStart : 0;
+                          setTtsLoopStart(a);
+                          setTtsLoopEnd(idx);
+                          setIsTtsLoopActive(true);
+                          startPlayingScriptFrom(a, { endIndex: idx, loop: true });
+                        }}
+                        className={`rounded-lg border px-2 py-0.5 font-semibold ${
+                          ttsLoopEnd !== null
+                            ? 'border-amber-400 bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-200'
+                            : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                        }`}
+                      >
+                        Đặt B {ttsLoopEnd !== null ? `(Câu #${ttsLoopEnd + 1})` : ''}
+                      </button>
+                      {ttsLoopStart !== null && ttsLoopEnd !== null && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            if (isTtsLoopActive) {
+                              setIsTtsLoopActive(false);
+                              ttsCancelRef.current?.();
+                              setIsTtsPlaying(false);
+                            } else {
+                              setIsTtsLoopActive(true);
+                              startPlayingScriptFrom(ttsLoopStart, {
+                                endIndex: ttsLoopEnd,
+                                loop: true,
+                              });
+                            }
+                          }}
+                          className={`rounded-lg px-2 py-0.5 font-bold ${
+                            isTtsLoopActive
+                              ? 'bg-amber-500 text-white'
+                              : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200'
+                          }`}
+                        >
+                          {isTtsLoopActive ? 'Đang lặp A–B' : 'Bật lặp'}
+                        </button>
+                      )}
+                      {(ttsLoopStart !== null || ttsLoopEnd !== null) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setTtsLoopStart(null);
+                            setTtsLoopEnd(null);
+                            setIsTtsLoopActive(false);
+                          }}
+                          className="text-slate-400 hover:text-rose-600 px-1 font-semibold"
+                        >
+                          Xóa
+                        </button>
+                      )}
+                    </div>
+                  )}
+
                   {/* Speaking status */}
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-600 dark:text-slate-400">
                     <div className="flex items-center gap-1.5">
@@ -799,33 +1067,56 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
                       )}
                     </div>
 
-                    {/* Practice mode allows toggling script reveal */}
+                    {/* Practice mode allows toggling script reveal & Dictation */}
                     {initialSession.mode === 'practice' && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setRevealedScriptGroupIds((prev) =>
-                            prev.includes(currentGroup.id)
-                              ? prev.filter((id) => id !== currentGroup.id)
-                              : [...prev, currentGroup.id]
-                          )
-                        }
-                        className="inline-flex items-center gap-1 font-semibold text-indigo-600 dark:text-indigo-400 hover:underline"
-                      >
-                        {isScriptManuallyRevealed ? (
-                          <>
-                            <EyeOff className="h-3.5 w-3.5" />
-                            Ẩn Script
-                          </>
-                        ) : (
-                          <>
-                            <Eye className="h-3.5 w-3.5" />
-                            Hiện Script (Practice)
-                          </>
-                        )}
-                      </button>
+                      <div className="flex items-center gap-3">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            ttsCancelRef.current?.();
+                            setIsTtsPlaying(false);
+                            setShowDictation((d) => !d);
+                          }}
+                          className="inline-flex items-center gap-1 font-bold text-violet-600 dark:text-violet-400 hover:underline"
+                        >
+                          <Headphones className="h-3.5 w-3.5" />
+                          {showDictation ? 'Đóng Dictation' : 'Chép chính tả (Dictation)'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setRevealedScriptGroupIds((prev) =>
+                              prev.includes(currentGroup.id)
+                                ? prev.filter((id) => id !== currentGroup.id)
+                                : [...prev, currentGroup.id]
+                            )
+                          }
+                          className="inline-flex items-center gap-1 font-semibold text-indigo-600 dark:text-indigo-400 hover:underline"
+                        >
+                          {isScriptManuallyRevealed ? (
+                            <>
+                              <EyeOff className="h-3.5 w-3.5" />
+                              Ẩn Script
+                            </>
+                          ) : (
+                            <>
+                              <Eye className="h-3.5 w-3.5" />
+                              Hiện Script (Practice)
+                            </>
+                          )}
+                        </button>
+                      </div>
                     )}
                   </div>
+
+                  {/* Dictation Mode Box */}
+                  {showDictation && (
+                    <DictationPracticeBox
+                      lines={currentGroup.audioScript}
+                      defaultRate={Math.min(1.0, ttsRate)}
+                      onClose={() => setShowDictation(false)}
+                    />
+                  )}
 
                   {/* Interactive Transcript (visible after answering in Practice mode or when manually revealed) */}
                   {(isPracticeAnswered || isScriptManuallyRevealed) && (
@@ -833,24 +1124,36 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
                       <div className="text-[11px] font-bold uppercase tracking-wider text-slate-400 mb-1">
                         Interactive Transcript (Bấm vào câu bất kỳ để nghe từ câu đó)
                       </div>
-                      {currentGroup.audioScript.map((line, idx) => (
-                        <button
-                          key={line.id}
-                          type="button"
-                          onClick={() => startPlayingScriptFrom(idx)}
-                          className={`w-full text-left rounded-lg px-2.5 py-1.5 text-xs leading-relaxed transition-colors ${
-                            activeScriptLineIdx === idx
-                              ? 'bg-sky-100 dark:bg-sky-900/50 text-sky-950 dark:text-sky-100 font-medium'
-                              : 'hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300'
-                          }`}
-                        >
-                          <span className="font-bold text-indigo-600 dark:text-indigo-400 mr-1.5">
-                            {line.speaker}
-                            {line.accent ? ` (${line.accent})` : ''}:
-                          </span>
-                          {line.text}
-                        </button>
-                      ))}
+                      {currentGroup.audioScript.map((line, idx) => {
+                        const inLoop =
+                          ttsLoopStart !== null &&
+                          ttsLoopEnd !== null &&
+                          idx >= ttsLoopStart &&
+                          idx <= ttsLoopEnd;
+                        return (
+                          <button
+                            key={line.id}
+                            type="button"
+                            onClick={() => startPlayingScriptFrom(idx, { loop: false })}
+                            className={`w-full text-left rounded-lg px-2.5 py-1.5 text-xs leading-relaxed transition-colors ${
+                              activeScriptLineIdx === idx
+                                ? 'bg-sky-100 dark:bg-sky-900/50 text-sky-950 dark:text-sky-100 font-medium'
+                                : inLoop
+                                  ? 'bg-amber-50 dark:bg-amber-950/30 text-slate-800 dark:text-slate-200'
+                                  : 'hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-700 dark:text-slate-300'
+                            }`}
+                          >
+                            <span className="font-mono text-[10px] text-slate-400 mr-1.5">
+                              #{idx + 1}
+                            </span>
+                            <span className="font-bold text-indigo-600 dark:text-indigo-400 mr-1.5">
+                              {line.speaker}
+                              {line.accent ? ` (${line.accent})` : ''}:
+                            </span>
+                            {line.text}
+                          </button>
+                        );
+                      })}
                     </div>
                   )}
                 </div>
@@ -1105,109 +1408,166 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
                 <span>Phím tắt: A/B/C{currentQuestion.options.D ? '/D' : ''} • ←/→</span>
               </div>
 
-              {/* Instant Explanation in Practice Mode */}
-              {isPracticeAnswered && (
-                <div
-                  className={`rounded-xl border p-4 space-y-2.5 text-xs sm:text-sm ${
-                    chosenAnswer === currentQuestion.correctAnswer
-                      ? 'border-emerald-200 bg-emerald-50/70 dark:border-emerald-900/60 dark:bg-emerald-950/25'
-                      : 'border-rose-200 bg-rose-50/70 dark:border-rose-900/60 dark:bg-rose-950/25'
-                  }`}
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <span
-                      className={`font-bold ${
-                        chosenAnswer === currentQuestion.correctAnswer
-                          ? 'text-emerald-700 dark:text-emerald-300'
-                          : 'text-rose-700 dark:text-rose-300'
-                      }`}
-                    >
-                      {chosenAnswer === currentQuestion.correctAnswer
-                        ? `Chính xác! Đáp án (${currentQuestion.correctAnswer})`
-                        : `Chưa đúng — Bạn chọn (${chosenAnswer}), đáp án đúng là (${currentQuestion.correctAnswer})`}
-                    </span>
-                    {currentQuestion.explanation?.errorTag && (
-                      <span className="rounded-full bg-white/80 dark:bg-slate-900/80 border border-slate-200 dark:border-slate-700 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300">
-                        {currentQuestion.explanation.errorTag}
+              {/* Instant Explanation in Practice Mode (with On-Demand Gemini AI & Cache) */}
+              {isPracticeAnswered && (() => {
+                const activeExplanation =
+                  aiExplanations[currentQuestion.id] ?? currentQuestion.explanation;
+                const isLoadingExp = explainingQId === currentQuestion.id;
+
+                return (
+                  <div
+                    className={`rounded-xl border p-4 space-y-2.5 text-xs sm:text-sm ${
+                      chosenAnswer === currentQuestion.correctAnswer
+                        ? 'border-emerald-200 bg-emerald-50/70 dark:border-emerald-900/60 dark:bg-emerald-950/25'
+                        : 'border-rose-200 bg-rose-50/70 dark:border-rose-900/60 dark:bg-rose-950/25'
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span
+                        className={`font-bold ${
+                          chosenAnswer === currentQuestion.correctAnswer
+                            ? 'text-emerald-700 dark:text-emerald-300'
+                            : 'text-rose-700 dark:text-rose-300'
+                        }`}
+                      >
+                        {chosenAnswer === currentQuestion.correctAnswer
+                          ? `Chính xác! Đáp án (${currentQuestion.correctAnswer})`
+                          : `Chưa đúng — Bạn chọn (${chosenAnswer}), đáp án đúng là (${currentQuestion.correctAnswer})`}
                       </span>
+                      <div className="flex items-center gap-1.5">
+                        {activeExplanation?.errorTag && (
+                          <span className="rounded-full bg-white/80 dark:bg-slate-900/80 border border-slate-200 dark:border-slate-700 px-2.5 py-0.5 text-[11px] font-semibold text-indigo-700 dark:text-indigo-300">
+                            {activeExplanation.errorTag}
+                          </span>
+                        )}
+                        {activeExplanation && (
+                          <button
+                            type="button"
+                            disabled={isLoadingExp}
+                            onClick={() => void handleExplainCurrentQuestion(true)}
+                            className="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 bg-white/90 dark:bg-slate-900 px-2 py-0.5 text-[11px] font-semibold text-indigo-600 dark:text-indigo-300 hover:bg-indigo-50 disabled:opacity-50"
+                            title="Gọi Gemini tạo lại lời giải mới"
+                          >
+                            <RefreshCw
+                              className={`h-3 w-3 ${isLoadingExp ? 'animate-spin' : ''}`}
+                            />
+                            Tạo lại
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {activeExplanation ? (
+                      <div className="space-y-2 text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
+                        <p>
+                          <b className="text-slate-900 dark:text-white">Phân tích bẫy: </b>
+                          {activeExplanation.trapAnalysis}
+                        </p>
+                        <p>
+                          <b className="text-indigo-700 dark:text-indigo-300">
+                            Công thức / Mẹo 10s:{' '}
+                          </b>
+                          {activeExplanation.formulaAndTips}
+                        </p>
+                        <p>
+                          <b className="text-slate-900 dark:text-white">Dịch nghĩa: </b>
+                          {activeExplanation.translation}
+                        </p>
+                        {activeExplanation.paraphrases.length > 0 && (
+                          <div className="pt-1.5 border-t border-slate-200/70 dark:border-slate-700/60 space-y-1.5">
+                            <div className="font-semibold text-slate-900 dark:text-white">
+                              Paraphrase quan trọng:
+                            </div>
+                            {activeExplanation.paraphrases.map((pp, idx) => {
+                              const saved = savedSourceSet.has(pp.source.toLowerCase());
+                              return (
+                                <div
+                                  key={idx}
+                                  className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white/80 dark:bg-slate-900/70 px-2.5 py-1.5"
+                                >
+                                  <span>
+                                    <b>{pp.source}</b> ≈{' '}
+                                    <b className="text-indigo-600 dark:text-indigo-400">
+                                      {pp.target}
+                                    </b>{' '}
+                                    ({pp.meaning})
+                                  </span>
+                                  <button
+                                    type="button"
+                                    disabled={saved}
+                                    onClick={() =>
+                                      onSaveParaphraseToSrs({
+                                        sourcePhrase: pp.source,
+                                        targetPhrase: pp.target,
+                                        meaning: pp.meaning,
+                                        contextSentence: currentQuestion.text,
+                                      })
+                                    }
+                                    className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-semibold ${
+                                      saved
+                                        ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300'
+                                        : 'bg-indigo-100 text-indigo-700 hover:bg-indigo-200 dark:bg-indigo-950 dark:text-indigo-300'
+                                    }`}
+                                  >
+                                    {saved ? (
+                                      <>
+                                        <Check className="h-3 w-3" /> Đã lưu SRS
+                                      </>
+                                    ) : (
+                                      <>
+                                        <Plus className="h-3 w-3" /> Lưu Flashcard
+                                      </>
+                                    )}
+                                  </button>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                        <span className="text-xs text-slate-600 dark:text-slate-400">
+                          Chưa có lời giải sẵn cho câu này.
+                        </span>
+                        <button
+                          type="button"
+                          disabled={isLoadingExp}
+                          onClick={() => void handleExplainCurrentQuestion(false)}
+                          className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-indigo-700 disabled:opacity-50"
+                        >
+                          {isLoadingExp ? (
+                            <>
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                              AI đang phân tích...
+                            </>
+                          ) : (
+                            <>
+                              <Sparkles className="h-3.5 w-3.5" />
+                              AI Giải thích chi tiết
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    )}
+
+                    {explainError && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-rose-100/80 dark:bg-rose-950/60 px-3 py-1.5 text-xs text-rose-700 dark:text-rose-300">
+                        <span>{explainError}</span>
+                        {explainError.includes('API Key') && (
+                          <button
+                            type="button"
+                            onClick={onOpenApiKeyModal}
+                            className="rounded-md bg-rose-600 px-2 py-0.5 text-[11px] font-bold text-white"
+                          >
+                            Nhập API Key
+                          </button>
+                        )}
+                      </div>
                     )}
                   </div>
-
-                  {currentQuestion.explanation ? (
-                    <div className="space-y-2 text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
-                      <p>
-                        <b className="text-slate-900 dark:text-white">Phân tích bẫy: </b>
-                        {currentQuestion.explanation.trapAnalysis}
-                      </p>
-                      <p>
-                        <b className="text-indigo-700 dark:text-indigo-300">
-                          Công thức / Mẹo 10s:{' '}
-                        </b>
-                        {currentQuestion.explanation.formulaAndTips}
-                      </p>
-                      <p>
-                        <b className="text-slate-900 dark:text-white">Dịch nghĩa: </b>
-                        {currentQuestion.explanation.translation}
-                      </p>
-                      {currentQuestion.explanation.paraphrases.length > 0 && (
-                        <div className="pt-1.5 border-t border-slate-200/70 dark:border-slate-700/60 space-y-1.5">
-                          <div className="font-semibold text-slate-900 dark:text-white">
-                            Paraphrase quan trọng:
-                          </div>
-                          {currentQuestion.explanation.paraphrases.map((pp, idx) => {
-                            const saved = savedSourceSet.has(pp.source.toLowerCase());
-                            return (
-                              <div
-                                key={idx}
-                                className="flex flex-wrap items-center justify-between gap-2 rounded-lg bg-white/80 dark:bg-slate-900/70 px-2.5 py-1.5"
-                              >
-                                <span>
-                                  <b>{pp.source}</b> ≈{' '}
-                                  <b className="text-indigo-600 dark:text-indigo-400">
-                                    {pp.target}
-                                  </b>{' '}
-                                  ({pp.meaning})
-                                </span>
-                                <button
-                                  type="button"
-                                  disabled={saved}
-                                  onClick={() =>
-                                    onSaveParaphraseToSrs({
-                                      sourcePhrase: pp.source,
-                                      targetPhrase: pp.target,
-                                      meaning: pp.meaning,
-                                      contextSentence: currentQuestion.text,
-                                    })
-                                  }
-                                  className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-semibold ${
-                                    saved
-                                      ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-950 dark:text-emerald-300'
-                                      : 'bg-indigo-100 text-indigo-700 hover:bg-indigo-200 dark:bg-indigo-950 dark:text-indigo-300'
-                                  }`}
-                                >
-                                  {saved ? (
-                                    <>
-                                      <Check className="h-3 w-3" /> Đã lưu SRS
-                                    </>
-                                  ) : (
-                                    <>
-                                      <Plus className="h-3 w-3" /> Lưu Flashcard
-                                    </>
-                                  )}
-                                </button>
-                              </div>
-                            );
-                          })}
-                        </div>
-                      )}
-                    </div>
-                  ) : (
-                    <p className="text-xs text-slate-500 dark:text-slate-400">
-                      Câu này chưa có lời giải sẵn. Nút <b>AI Giải thích chuyên sâu bằng Gemini</b> sẽ kích hoạt ở Phase 3.
-                    </p>
-                  )}
-                </div>
-              )}
+                );
+              })()}
 
               {/* Prev / Next Navigation */}
               <div className="flex items-center justify-between pt-2 border-t border-slate-100 dark:border-slate-800">

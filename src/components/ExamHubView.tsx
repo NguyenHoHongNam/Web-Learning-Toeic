@@ -1,5 +1,6 @@
-import React, { useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
   Award,
   BookOpen,
   Clock,
@@ -14,6 +15,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import type { ActiveSession, ExamAttempt, ExamSet } from '../types/toeic';
+import { getMediaBlob } from '../db/storage';
 import { formatDurationClock, isListeningPart } from '../utils/etsScoring';
 
 interface ExamHubViewProps {
@@ -43,6 +45,26 @@ export const ExamHubView: React.FC<ExamHubViewProps> = ({
 }) => {
   const audioTargetExamRef = useRef<ExamSet | null>(null);
   const audioPickerRef = useRef<HTMLInputElement>(null);
+  const [missingAudioExamIds, setMissingAudioExamIds] = useState<Set<string>>(new Set());
+
+  // Check if any restored exam references an audioBlobId not present in this device's IndexedDB
+  useEffect(() => {
+    let active = true;
+    async function verifyBlobs() {
+      const missing = new Set<string>();
+      for (const ex of exams) {
+        if (ex.audioBlobId) {
+          const rec = await getMediaBlob(ex.audioBlobId);
+          if (!rec?.blob) missing.add(ex.id);
+        }
+      }
+      if (active) setMissingAudioExamIds(missing);
+    }
+    void verifyBlobs();
+    return () => {
+      active = false;
+    };
+  }, [exams]);
 
   const countQuestions = (exam: ExamSet) =>
     exam.groups.reduce((sum, g) => sum + g.questions.length, 0);
@@ -84,7 +106,7 @@ export const ExamHubView: React.FC<ExamHubViewProps> = ({
           <div className="max-w-2xl">
             <div className="inline-flex items-center gap-1.5 rounded-full bg-white/15 px-3 py-1 text-xs font-semibold backdrop-blur-sm">
               <Sparkles className="h-3.5 w-3.5 text-amber-300" />
-              Phase 2 Ready • Gemini 2.5 Flash • PDF / Ảnh Ctrl+V / URL / AI Tạo đề
+              Full 800+ Suite • MP3 A–B Loop &amp; Dictation • AI Giải thích tuần tự • PDF / Ảnh / URL
             </div>
             <h1 className="mt-3 text-2xl sm:text-3xl font-black tracking-tight">
               Phòng luyện thi &amp; Ngân hàng đề cá nhân
@@ -207,9 +229,14 @@ export const ExamHubView: React.FC<ExamHubViewProps> = ({
                             ? 'Mini Test (ETS)'
                             : 'Practice Drill'}
                       </span>
-                      {exam.audioBlobId && (
+                      {exam.audioBlobId && !missingAudioExamIds.has(exam.id) && (
                         <span className="inline-flex items-center gap-1 rounded-md bg-sky-50 dark:bg-sky-950/60 px-2 py-0.5 text-[11px] font-semibold text-sky-700 dark:text-sky-300">
                           <FileAudio className="h-3 w-3" /> Có MP3
+                        </span>
+                      )}
+                      {missingAudioExamIds.has(exam.id) && (
+                        <span className="inline-flex items-center gap-1 rounded-md bg-amber-100 dark:bg-amber-950/70 px-2 py-0.5 text-[11px] font-bold text-amber-800 dark:text-amber-300">
+                          <AlertTriangle className="h-3 w-3" /> Thiếu MP3 (Cần gắn lại)
                         </span>
                       )}
                     </div>
@@ -254,11 +281,19 @@ export const ExamHubView: React.FC<ExamHubViewProps> = ({
                           audioTargetExamRef.current = exam;
                           audioPickerRef.current?.click();
                         }}
-                        className="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 py-1.5 text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                        className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold transition-colors ${
+                          missingAudioExamIds.has(exam.id)
+                            ? 'border-amber-400 bg-amber-50 dark:bg-amber-950/50 text-amber-800 dark:text-amber-200 hover:bg-amber-100'
+                            : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                        }`}
                         title="Gắn hoặc thay file Audio MP3 cục bộ cho đề này"
                       >
                         <FileAudio className="h-3.5 w-3.5 text-sky-500" />
-                        {exam.audioBlobId ? 'Đổi MP3' : 'Gắn MP3'}
+                        {missingAudioExamIds.has(exam.id)
+                          ? 'Gắn lại MP3'
+                          : exam.audioBlobId
+                            ? 'Đổi MP3'
+                            : 'Gắn MP3'}
                       </button>
                     )}
                     {exam.sourceType !== 'offline' && (

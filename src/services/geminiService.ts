@@ -9,10 +9,12 @@ import type {
   ErrorTagType,
   ExamSet,
   GrammarLesson,
+  Passage,
   Question,
   QuestionGroup,
   ToeicPart,
 } from '../types/toeic';
+import { cacheExplanation, getCachedExplanation } from '../db/storage';
 import { PART_PACING_RULES } from '../utils/etsScoring';
 
 export const GEMINI_MODEL = 'gemini-2.5-flash';
@@ -1144,4 +1146,254 @@ export async function scrapeVocabFromUrl(
     maxItems: 35,
     onProgress: params.onProgress,
   });
+}
+
+/* ==================== 8. Phase 3: AI Error Explanation (with IndexedDB Cache) ==================== */
+
+export async function explainQuestionWithAI(
+  apiKey: string,
+  params: {
+    part: ToeicPart;
+    question: Question;
+    userWrongAnswer?: AnswerOption;
+    passageTitle?: string;
+    passages?: Passage[];
+    audioScript?: AudioScriptLine[];
+    forceRefresh?: boolean;
+  }
+): Promise<{ explanation: AIExplanation; fromCache: boolean }> {
+  if (!params.forceRefresh) {
+    const cached = await getCachedExplanation(params.question.id);
+    if (cached) {
+      return { explanation: cached, fromCache: true };
+    }
+  }
+
+  const ai = createClient(apiKey);
+
+  const passageContext =
+    params.passages && params.passages.length > 0
+      ? `\nPASSAGE CONTEXT:\n${params.passages
+          .map((p) => `[${p.label}]\n${p.content.slice(0, 3500)}`)
+          .join('\n\n')}`
+      : '';
+
+  const scriptContext =
+    params.audioScript && params.audioScript.length > 0
+      ? `\nAUDIO SCRIPT:\n${params.audioScript
+          .map((l) => `${l.speaker}: ${l.text}`)
+          .join('\n')}`
+      : '';
+
+  const optionsText = [
+    `(A) ${params.question.options.A}`,
+    `(B) ${params.question.options.B}`,
+    `(C) ${params.question.options.C}`,
+    params.question.options.D !== undefined ? `(D) ${params.question.options.D}` : null,
+  ]
+    .filter(Boolean)
+    .join('\n');
+
+  const prompt = `Bạn là giảng viên TOEIC 990 chuyên luyện mục tiêu 800+ cho học viên Việt Nam.
+Hãy phân tích chi tiết câu hỏi TOEIC Part ${params.part} sau bằng TIẾNG VIỆT cực kỳ rõ ràng, sắc bén, thực chiến:
+${passageContext}${scriptContext}
+
+QUESTION #${params.question.number}:
+${params.question.text}
+
+OPTIONS:
+${optionsText}
+
+CORRECT ANSWER: (${params.question.correctAnswer})
+USER SELECTED: ${params.userWrongAnswer ? `(${params.userWrongAnswer})` : 'Chưa chọn / đang xem lời giải'}
+
+YÊU CẦU ĐẦU RA JSON:
+1. errorTag: Chọn ĐÚNG 1 nhãn sát nhất trong enum cho phép.
+2. trapAnalysis: Chỉ đích danh bẫy ngữ pháp / từ vựng / đồng âm / nhiễu thông tin khiến đáp án học viên chọn (${params.userWrongAnswer ?? 'nhiễu'}) bị sai và giải thích rõ tại sao (${params.question.correctAnswer}) đúng.
+3. formulaAndTips: Công thức hoặc dấu hiệu nhận diện chốt nhanh trong dưới 15 giây để không bao giờ sai lặp lại.
+4. translation: Dịch nghĩa tự nhiên, chính xác câu hỏi và/hoặc đoạn bằng chứng trong bài.
+5. paraphrases: Liệt kê 1 đến 3 cặp từ vựng/Paraphrase đắt giá nhất trong câu/bài này (source: từ trong câu hỏi/đáp án, target: từ tương đương trong bài/đồng nghĩa ETS, meaning: nghĩa tiếng Việt).`;
+
+  try {
+    const res = await ai.models.generateContent({
+      model: GEMINI_MODEL,
+      contents: prompt,
+      config: {
+        responseMimeType: 'application/json',
+        responseSchema: explanationSchema,
+        temperature: 0.25,
+      },
+    });
+
+    const parsed = parseJsonSafe<Omit<AIExplanation, 'cachedAt'>>(res.text);
+    const explanation: AIExplanation = {
+      errorTag: VALID_ERROR_TAGS.includes(parsed.errorTag)
+        ? parsed.errorTag
+        : 'Từ vựng & Collocation',
+      trapAnalysis: parsed.trapAnalysis?.trim() || 'Không có dữ liệu phân tích bẫy.',
+      formulaAndTips: parsed.formulaAndTips?.trim() || '',
+      translation: parsed.translation?.trim() || '',
+      paraphrases: Array.isArray(parsed.paraphrases) ? parsed.paraphrases : [],
+      cachedAt: Date.now(),
+    };
+
+    await cacheExplanation(params.question.id, explanation);
+    return { explanation, fromCache: false };
+  } catch (err) {
+    throw new Error(formatGeminiError(err));
+  }
+}
+
+/* ==================== 9. Phase 3: Multimodal Audio WAV -> Interactive Transcript ==================== */
+
+const audioTranscriptSchema: Schema = {
+  type: Type.OBJECT,
+  properties: {
+    lines: {
+      type: Type.ARRAY,
+      items: {
+        type: Type.OBJECT,
+        properties: {
+          speaker: { type: Type.STRING },
+          gender: { type: Type.STRING, enum: ['male', 'female'] },
+          accent: { type: Type.STRING, enum: ['US', 'UK', 'AU', 'CA'] },
+          text: { type: Type.STRING },
+        },
+        required: ['speaker', 'gender', 'text'],
+      },
+    },
+  },
+  required: ['lines'],
+};
+
+export async function extractTranscriptFromAudioWav(
+  apiKey: string,
+  params: {
+    base64Wav: string;
+    part: ToeicPart;
+    groupId: string;
+  }
+): Promise<AudioScriptLine[]> {
+  const ai = createClient(apiKey);
+  const prompt = `Transcribe this TOEIC Part ${params.part} English audio segment accurately into speaker turns.
+RULES:
+- Split naturally by speaker turn (e.g., "Man", "Woman", "Speaker", or "Question" / "Response A" / "Response B" / "Response C" for Part 2).
+- Identify speaker gender ("male" or "female") and accent ("US", "UK", "AU", or "CA").
+- Keep each line concise (1–2 sentences) so the learner can click individual lines for Interactive Transcript and Dictation practice.
+- Return strictly valid JSON.`;
+
+  try {
+    const res = await ai.models.generateContent({
+      model: GEMINI_MODEL,
+      contents: [
+        {
+          inlineData: {
+            mimeType: 'audio/wav',
+            data: params.base64Wav,
+          },
+        },
+        { text: prompt },
+      ],
+      config: {
+        responseMimeType: 'application/json',
+        responseSchema: audioTranscriptSchema,
+        temperature: 0.1,
+      },
+    });
+
+    const parsed = parseJsonSafe<{
+      lines: {
+        speaker: string;
+        gender: 'male' | 'female';
+        accent?: AccentType;
+        text: string;
+      }[];
+    }>(res.text);
+
+    const lines: AudioScriptLine[] = (parsed.lines ?? [])
+      .filter((l) => l.text?.trim())
+      .map((l, idx) => ({
+        id: `${params.groupId}_tr_${Date.now()}_${idx}`,
+        speaker: l.speaker?.trim() || 'Speaker',
+        gender: l.gender === 'male' ? 'male' : 'female',
+        accent: l.accent ?? 'US',
+        text: l.text.trim(),
+      }));
+
+    if (lines.length === 0) {
+      throw new Error('AI không nghe rõ lời thoại trong đoạn audio đã chọn.');
+    }
+    return lines;
+  } catch (err) {
+    throw new Error(formatGeminiError(err));
+  }
+}
+
+/* ==================== 10. Phase 4: AI Weakness-Repair Exam Generator ==================== */
+
+export async function generateWeaknessRepairExam(
+  apiKey: string,
+  params: {
+    topErrorTags: { tag: ErrorTagType; count: number }[];
+    count?: number;
+    onProgress?: (msg: string) => void;
+  }
+): Promise<ExamSet> {
+  const tags =
+    params.topErrorTags.length > 0
+      ? params.topErrorTags
+      : [{ tag: 'Word Form' as ErrorTagType, count: 1 }];
+  const tagSummary = tags.map((t) => `${t.tag} (${t.count} lần sai)`).join(', ');
+  const safeCount = Math.max(10, Math.min(20, params.count ?? 15));
+
+  params.onProgress?.(
+    `AI đang soạn bộ ${safeCount} câu vá trực diện Top ${tags.length} lỗ hổng: ${tags.map((t) => t.tag).join(', ')}...`
+  );
+
+  const ai = createClient(apiKey);
+
+  const prompt = `You are a senior ETS TOEIC 990 coach creating a laser-focused weakness-repair practice test (${safeCount} questions total) for a student aiming for 800+.
+
+THE STUDENT'S TOP WEAKNESS ERROR TAGS:
+${tagSummary}
+
+DESIGN RULES:
+1. Create ${safeCount} authentic ETS-style TOEIC questions that DIRECTLY drill and trap-test those exact error tags!
+   - If tags include Word Form / Thì & Chia động từ / Giới từ & Liên từ / Từ vựng & Collocation -> generate sharp Part 5 sentences (1 group) and/or a Part 6 passage.
+   - If tags include Suy luận (Inference) / Câu hỏi NOT/TRUE / Liên kết đa đoạn -> include a concise Part 7 reading group targeting those exact question types.
+   - If tags include Bẫy đồng âm/Phát âm -> include Part 2 questions (ONLY optionA, optionB, optionC — omit optionD!) with full audioScript.
+2. Every single question MUST include a complete Vietnamese \`explanation\` object whose \`errorTag\` matches one of the allowed enum values, clearly pointing out the trap and 10-second rule.
+3. Return strictly valid JSON matching the schema.`;
+
+  try {
+    const res = await ai.models.generateContent({
+      model: GEMINI_MODEL,
+      contents: prompt,
+      config: {
+        responseMimeType: 'application/json',
+        responseSchema: examGroupsResponseSchema,
+        temperature: 0.45,
+      },
+    });
+
+    params.onProgress?.('Đang đóng gói đề vá điểm yếu vào Ngân hàng đề...');
+    const parsed = parseJsonSafe<{ suggestedTitle?: string; groups: RawGroupFromAI[] }>(
+      res.text
+    );
+    const groups = normalizeGroups(parsed.groups ?? [], `weak_${Date.now()}`);
+    if (groups.length === 0) {
+      throw new Error('AI không tạo được bài tập vá lỗi hợp lệ. Vui lòng thử lại.');
+    }
+
+    return buildExamSetFromGroups({
+      title:
+        parsed.suggestedTitle ||
+        `Vá điểm yếu 800+: ${tags.map((t) => t.tag).join(' + ')}`,
+      description: `Bài luyện tập cá nhân hóa do Gemini tạo xoáy sâu vào Top lỗi sai nhiều nhất: ${tagSummary}.`,
+      sourceType: 'ai',
+      groups,
+    });
+  } catch (err) {
+    throw new Error(formatGeminiError(err));
+  }
 }

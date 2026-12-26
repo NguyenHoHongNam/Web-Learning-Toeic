@@ -91,27 +91,48 @@ export interface ScriptPlayerCallbacks {
   onError?: (err: string) => void;
 }
 
+export interface ScriptPlayRangeOptions {
+  endIndex?: number;
+  loop?: boolean;
+}
+
 /**
- * Plays an array of AudioScriptLine sequentially from startIndex.
- * Returns a cancel function. Uses line-index tracking (never byte/second seek).
+ * Plays an array of AudioScriptLine sequentially from startIndex (optionally up to endIndex,
+ * with optional A-B line-index looping). Never uses byte/second seeking on TTS.
  */
 export function playAudioScript(
   lines: AudioScriptLine[],
   startIndex: number,
   rate: number,
-  callbacks: ScriptPlayerCallbacks
+  callbacks: ScriptPlayerCallbacks,
+  rangeOptions?: ScriptPlayRangeOptions
 ): () => void {
   if (!isTtsSupported()) {
     callbacks.onError?.('Trình duyệt hiện tại không hỗ trợ Web Speech API (TTS).');
+    return () => {};
+  }
+  if (lines.length === 0) {
+    callbacks.onComplete?.();
     return () => {};
   }
 
   let cancelled = false;
   window.speechSynthesis.cancel();
 
+  const safeStart = Math.max(0, Math.min(startIndex, lines.length - 1));
+  const safeEnd =
+    rangeOptions?.endIndex !== undefined
+      ? Math.max(safeStart, Math.min(rangeOptions.endIndex, lines.length - 1))
+      : lines.length - 1;
+  const shouldLoop = Boolean(rangeOptions?.loop);
+
   const speakAt = (idx: number) => {
     if (cancelled) return;
-    if (idx >= lines.length) {
+    if (idx > safeEnd) {
+      if (shouldLoop) {
+        speakAt(safeStart);
+        return;
+      }
       callbacks.onComplete?.();
       return;
     }
@@ -143,7 +164,7 @@ export function playAudioScript(
     window.speechSynthesis.speak(utter);
   };
 
-  speakAt(Math.max(0, Math.min(startIndex, lines.length - 1)));
+  speakAt(safeStart);
 
   return () => {
     cancelled = true;
