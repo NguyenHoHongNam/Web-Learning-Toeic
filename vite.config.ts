@@ -131,6 +131,16 @@ export default defineConfig({
           if (id.includes('/src/data/grammar/') || id.includes('\\src\\data\\grammar\\')) {
             return 'grammar-data';
           }
+          if (
+            id.includes('/src/data/offlineMockData') ||
+            id.includes('\\src\\data\\offlineMockData') ||
+            id.includes('/src/data/offlinePart7Mastery') ||
+            id.includes('\\src\\data\\offlinePart7Mastery') ||
+            id.includes('/src/data/listeningMastery') ||
+            id.includes('\\src\\data\\listeningMastery')
+          ) {
+            return 'offline-exams-data';
+          }
         },
       },
     },

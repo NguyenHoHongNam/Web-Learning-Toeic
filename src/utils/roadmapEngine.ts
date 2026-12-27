@@ -79,7 +79,7 @@ export const ROADMAP_STAGES: StageDefinition[] = [
         weekdayLabel: 'Thứ Sáu',
         shortWeekday: 'T6',
         title: 'Ôn từ vựng Paraphrase & Flashcard SRS',
-        detail: 'Quét sạch hàng đợi thẻ SRS (1–3–7–14 ngày) và làm Quiz 20 từ trong kho 600 từ TOEIC.',
+        detail: 'Quét sạch hàng đợi thẻ SRS (1–3–7–14 ngày) và làm Quiz 20 từ trong kho 900 từ TOEIC.',
         recommendedParts: [5],
         primaryAction: 'srs_review',
       },
@@ -374,7 +374,7 @@ export function getDailyMultiSkillChecklist(
     },
     {
       id: 'daily_vocab',
-      label: 'Từ vựng hằng ngày: Học & Quiz 15–25 từ trong kho 600 từ cốt lõi',
+      label: 'Từ vựng hằng ngày: Học & Quiz 15–25 từ trong kho 900 từ cốt lõi',
       sublabel: 'Tích "Đã thuộc" các từ mới và đẩy cụm khó vào Flashcard SRS.',
     },
     {

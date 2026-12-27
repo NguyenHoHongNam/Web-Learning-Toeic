@@ -35,6 +35,8 @@ import {
   HOMOPHONE_PAIRS,
   PART1_KEY_PHRASES,
   PART2_INDIRECT_PATTERNS,
+  PART34_IMPLIED_MEANINGS,
+  PART34_PARAPHRASE_TRAPS,
 } from '../data/studyCurriculum';
 import {
   extractVocabFromRawText,
@@ -146,8 +148,17 @@ export const StudyCenterView: React.FC<StudyCenterViewProps> = ({
   const [vocabQuizIdx, setVocabQuizIdx] = useState(0);
   const [vocabQuizAnswers, setVocabQuizAnswers] = useState<Record<number, number>>({});
 
-  // Listening warm-up filter
+  // Listening warm-up & Part 3-4 mastery states
   const [part1Filter, setPart1Filter] = useState<'all' | 'action' | 'state'>('all');
+  const [impliedAnswers, setImpliedAnswers] = useState<
+    Record<string, 'A' | 'B' | 'C' | 'D'>
+  >({});
+  const [revealedImpliedScript, setRevealedImpliedScript] = useState<
+    Record<string, boolean>
+  >({});
+  const [part34TrapFilter, setPart34TrapFilter] = useState<
+    'all' | 'Paraphrase Nghe–Đọc' | 'Bẫy Biểu đồ (Graphic)' | 'Đổi ý / Sửa thông tin'
+  >('all');
 
   const allLessons = useMemo(
     () => [
@@ -241,6 +252,16 @@ export const StudyCenterView: React.FC<StudyCenterViewProps> = ({
       return true;
     });
   }, [part1Filter]);
+
+  const filteredPart34Traps = useMemo(() => {
+    if (part34TrapFilter === 'all') return PART34_PARAPHRASE_TRAPS;
+    return PART34_PARAPHRASE_TRAPS.filter((t) => t.category === part34TrapFilter);
+  }, [part34TrapFilter]);
+
+  const impliedAnsweredCount = Object.keys(impliedAnswers).length;
+  const impliedCorrectCount = PART34_IMPLIED_MEANINGS.filter(
+    (item) => impliedAnswers[item.id] === item.correct
+  ).length;
 
   const handleSaveVocabCard = async (item: CoreVocabItem) => {
     await onSaveToSrs({
@@ -581,19 +602,19 @@ export const StudyCenterView: React.FC<StudyCenterViewProps> = ({
 
   return (
     <div className="space-y-6 pb-10">
-      {/* Hero Banner with BOTH Grammar + 600-Word Progress */}
+      {/* Hero Banner with BOTH Grammar + 900-Word Progress */}
       <div className="rounded-2xl border border-indigo-200/80 dark:border-indigo-900/50 bg-gradient-to-br from-slate-900 via-indigo-950 to-slate-900 p-5 sm:p-6 text-white shadow-md">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-5">
           <div className="max-w-2xl">
             <span className="inline-flex items-center gap-1.5 rounded-full bg-indigo-500/25 border border-indigo-400/30 px-3 py-1 text-xs font-semibold text-indigo-200">
               <Sparkles className="h-3.5 w-3.5 text-amber-300" />
-              Giáo trình {allVocab.length} Từ vựng (24 Unit) + {allLessons.length} Chuyên đề Ngữ pháp ({totalOfflineGrammarQuestions} câu Offline)
+              Giáo trình {allVocab.length} Từ vựng ({topicStats.size} Unit) + {allLessons.length} Chuyên đề Ngữ pháp ({totalOfflineGrammarQuestions} câu Offline)
             </span>
             <h1 className="mt-2.5 text-2xl sm:text-3xl font-black tracking-tight">
               Trung tâm Tự học TOEIC 800+
             </h1>
             <p className="mt-1.5 text-xs sm:text-sm text-slate-300 leading-relaxed">
-              Học trọn bộ <b>{allVocab.length} từ vựng kinh doanh cốt lõi</b> (24 Unit × 25 từ) kèm <b>Quiz Đọc &amp; Nghe</b>, và nắm chắc <b>{allLessons.length} chuyên đề ngữ pháp 500–800+</b> kèm <b>{totalOfflineGrammarQuestions} câu bài tập Part 5–6 giải thích chi tiết sẵn offline</b>.
+              Học trọn bộ <b>{allVocab.length} từ vựng kinh doanh 600–900+</b> ({topicStats.size} Unit) kèm <b>Quiz Đọc &amp; Nghe</b>, nắm chắc <b>{allLessons.length} chuyên đề ngữ pháp</b> ({totalOfflineGrammarQuestions} câu bài tập giải thích sẵn) và <b>Mastery Listening Part 1–4</b> hoàn toàn offline.
             </p>
           </div>
 
@@ -684,7 +705,7 @@ export const StudyCenterView: React.FC<StudyCenterViewProps> = ({
           }`}
         >
           <Sparkles className="h-4 w-4" />
-          1. Kho {allVocab.length} Từ vựng (24 Unit &amp; Quiz)
+          1. Kho {allVocab.length} Từ vựng ({topicStats.size} Unit &amp; Quiz)
         </button>
 
         <button
@@ -710,11 +731,11 @@ export const StudyCenterView: React.FC<StudyCenterViewProps> = ({
           }`}
         >
           <Headphones className="h-4 w-4" />
-          3. Khởi động Listening
+          3. Listening 800+ (Part 1–4)
         </button>
       </div>
 
-      {/* ==================== PILLAR 1: 600-WORD VOCAB BANK + 24 UNITS + QUIZ + WEB SCRAPER ==================== */}
+      {/* ==================== PILLAR 1: 900-WORD VOCAB BANK + 36 UNITS + QUIZ + WEB SCRAPER ==================== */}
       {pillar === 'vocab' && (
         <div className="space-y-4">
           {/* Action Toolbar */}
@@ -750,7 +771,7 @@ export const StudyCenterView: React.FC<StudyCenterViewProps> = ({
                 void onStartGeneratedDrill(exam);
               }}
               className="inline-flex items-center gap-1.5 rounded-xl bg-violet-600 px-3.5 py-2 text-xs font-bold text-white shadow-sm hover:bg-violet-700"
-              title="Tự sinh 20 câu đục lỗ Part 5 từ kho 600 từ vựng (100% Offline, 0 Token AI)"
+              title={`Tự sinh 20 câu đục lỗ Part 5 từ kho ${allVocab.length} từ vựng (100% Offline, 0 Token AI)`}
             >
               <GraduationCap className="h-4 w-4" />
               Part 5 Đục lỗ Offline (20 câu • 0 Token)
@@ -905,7 +926,7 @@ export const StudyCenterView: React.FC<StudyCenterViewProps> = ({
               className="rounded-2xl border border-indigo-200 dark:border-indigo-800 bg-indigo-50/70 dark:bg-indigo-950/35 p-4 space-y-3"
             >
               <div className="text-xs font-bold text-indigo-800 dark:text-indigo-200">
-                Nhập chủ đề nâng cao muốn bổ sung thêm ngoài 600 từ sẵn có (tự động loại trùng):
+                Nhập chủ đề nâng cao muốn bổ sung thêm ngoài {allVocab.length} từ sẵn có (tự động loại trùng):
               </div>
               <div className="flex flex-col sm:flex-row gap-2">
                 <input
@@ -1762,7 +1783,7 @@ export const StudyCenterView: React.FC<StudyCenterViewProps> = ({
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="text-base font-extrabold text-slate-900 dark:text-white">
-                  A. 18 Cụm động từ &amp; Trạng thái hay thi nhất Part 1 (Tranh)
+                  A. {PART1_KEY_PHRASES.length} Cụm động từ &amp; Trạng thái hay thi nhất Part 1 (Tranh)
                 </h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
                   Bấm biểu tượng loa để tai quen trước cách đọc nối âm giữa Hành động (có người) và Trạng thái tĩnh (không người).
@@ -1834,7 +1855,7 @@ export const StudyCenterView: React.FC<StudyCenterViewProps> = ({
           <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-sm space-y-4">
             <div>
               <h2 className="text-base font-extrabold text-slate-900 dark:text-white">
-                B. 10 Khuôn mẫu Trả lời Gián tiếp Part 2 (Chìa khóa chạm 430+ Listening)
+                B. {PART2_INDIRECT_PATTERNS.length} Khuôn mẫu Trả lời Gián tiếp Part 2 (Chìa khóa chạm 430+ Listening)
               </h2>
               <p className="text-xs text-slate-500 dark:text-slate-400">
                 Ở band 800+, rất nhiều câu Part 2 không trả lời thẳng vào Wh-word. Bấm nghe từng cặp Q → A để tạo phản xạ quen tai.
@@ -1880,7 +1901,7 @@ export const StudyCenterView: React.FC<StudyCenterViewProps> = ({
               <Ear className="h-5 w-5 text-rose-500" />
               <div>
                 <h2 className="text-base font-extrabold text-slate-900 dark:text-white">
-                  C. 12 Cặp từ Đồng âm / Gần âm gây bẫy nhiều nhất TOEIC Listening
+                  C. {HOMOPHONE_PAIRS.length} Cặp từ Đồng âm / Gần âm gây bẫy nhiều nhất TOEIC Listening
                 </h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
                   Bấm <b>Nghe A vs B</b> để phân biệt rõ sắc thái âm thanh trước khi vào làm Part 1–2.
@@ -1941,6 +1962,283 @@ export const StudyCenterView: React.FC<StudyCenterViewProps> = ({
                   </button>
                 </div>
               ))}
+            </div>
+          </div>
+
+          {/* D. Part 3 & 4 Implied Meaning Interactive Drill (20 items) */}
+          <div className="rounded-2xl border border-indigo-200/80 dark:border-indigo-900/60 bg-white dark:bg-slate-900 p-4 sm:p-5 shadow-sm space-y-4">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <span className="inline-flex items-center gap-1 rounded-full bg-violet-100 dark:bg-violet-950/70 px-2.5 py-0.5 text-[11px] font-bold text-violet-700 dark:text-violet-300">
+                  <Sparkles className="h-3 w-3" /> Chuyên sâu Band 800+
+                </span>
+                <h2 className="mt-1.5 text-base font-extrabold text-slate-900 dark:text-white">
+                  D. {PART34_IMPLIED_MEANINGS.length} Câu hỏi Hàm ý Part 3–4 (Implied Meaning — “What does the speaker mean?”)
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Dạng câu phân hóa mạnh nhất mốc 430+ Listening. Hãy bấm <b>Nghe hội thoại (đa giọng US/UK/AU/CA)</b> trước khi mở lời thoại, rồi chọn đáp án A/B/C/D!
+                </p>
+              </div>
+              <div className="flex items-center gap-2 text-xs">
+                <span className="rounded-lg bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 px-2.5 py-1 font-bold text-indigo-700 dark:text-indigo-300">
+                  Điểm: {impliedCorrectCount}/{impliedAnsweredCount} ({PART34_IMPLIED_MEANINGS.length} câu)
+                </span>
+                {impliedAnsweredCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setImpliedAnswers({});
+                      setRevealedImpliedScript({});
+                    }}
+                    className="inline-flex items-center gap-1 rounded-lg border border-slate-200 dark:border-slate-700 px-2.5 py-1 font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" /> Làm lại
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
+              {PART34_IMPLIED_MEANINGS.map((item, idx) => {
+                const chosen = impliedAnswers[item.id];
+                const isCorrect = chosen === item.correct;
+                const scriptVisible = Boolean(revealedImpliedScript[item.id] || chosen);
+
+                return (
+                  <div
+                    key={item.id}
+                    className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/30 p-3.5 sm:p-4 space-y-3"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5">
+                        <span className="rounded-md bg-indigo-600 px-2 py-0.5 text-[10px] font-bold text-white">
+                          Part {item.part} • #{idx + 1}
+                        </span>
+                        <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                          {item.scenario}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => playAudioScript(item.contextLines, 0, 0.96, {})}
+                          className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 px-2.5 py-1 text-[11px] font-bold text-white"
+                        >
+                          <Volume2 className="h-3.5 w-3.5" /> Nghe thoại
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setRevealedImpliedScript((prev) => ({
+                              ...prev,
+                              [item.id]: !prev[item.id],
+                            }))
+                          }
+                          className="inline-flex items-center gap-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1 text-[11px] font-semibold text-slate-700 dark:text-slate-300"
+                        >
+                          {scriptVisible ? (
+                            <>
+                              <EyeOff className="h-3 w-3" /> Ẩn chữ
+                            </>
+                          ) : (
+                            <>
+                              <Eye className="h-3 w-3" /> Xem thoại
+                            </>
+                          )}
+                        </button>
+                      </div>
+                    </div>
+
+                    {scriptVisible && (
+                      <div className="rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 p-2.5 space-y-1 text-xs">
+                        {item.contextLines.map((line) => (
+                          <div key={line.id} className="leading-relaxed text-slate-700 dark:text-slate-300">
+                            <span className="font-bold text-indigo-600 dark:text-indigo-400">
+                              {line.speaker} ({line.accent}):
+                            </span>{' '}
+                            {line.text}
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    <div className="rounded-lg bg-amber-50/80 dark:bg-amber-950/30 border border-amber-200/80 dark:border-amber-900/60 px-3 py-2 text-xs">
+                      <div className="font-bold text-slate-900 dark:text-white">
+                        {item.question}
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-1.5">
+                      {(['A', 'B', 'C', 'D'] as const).map((opt) => {
+                        const selected = chosen === opt;
+                        const rightOpt = opt === item.correct;
+                        let style =
+                          'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 hover:border-indigo-400 text-slate-800 dark:text-slate-200';
+                        if (chosen) {
+                          if (rightOpt) {
+                            style =
+                              'border-emerald-500 bg-emerald-50 dark:bg-emerald-950/50 text-emerald-900 dark:text-emerald-200 font-bold';
+                          } else if (selected) {
+                            style =
+                              'border-rose-500 bg-rose-50 dark:bg-rose-950/50 text-rose-900 dark:text-rose-200 font-bold';
+                          } else {
+                            style =
+                              'border-slate-200 dark:border-slate-800 bg-white/60 dark:bg-slate-900/40 opacity-60';
+                          }
+                        }
+                        return (
+                          <button
+                            key={opt}
+                            type="button"
+                            onClick={() =>
+                              setImpliedAnswers((prev) => ({ ...prev, [item.id]: opt }))
+                            }
+                            className={`rounded-lg border px-3 py-2 text-left text-xs transition-all ${style}`}
+                          >
+                            <span className="font-extrabold mr-1.5">({opt})</span>
+                            {item.options[opt]}
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    {chosen && (
+                      <div
+                        className={`rounded-lg p-2.5 text-xs space-y-1 leading-relaxed ${
+                          isCorrect
+                            ? 'bg-emerald-50 dark:bg-emerald-950/40 text-emerald-900 dark:text-emerald-200'
+                            : 'bg-rose-50 dark:bg-rose-950/40 text-rose-900 dark:text-rose-200'
+                        }`}
+                      >
+                        <div className="font-bold">
+                          {isCorrect
+                            ? '✓ Chính xác! Đúng hàm ý người nói.'
+                            : `✗ Đáp án đúng là (${item.correct}).`}
+                        </div>
+                        <p>{item.explanation}</p>
+                        <p className="text-[11px] opacity-90">
+                          <b>⚠ Bẫy cần tránh:</b> {item.trapNote}
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* E. Part 3 & 4 Paraphrase, Graphic & Change-of-Mind Traps (20 items) */}
+          <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-4 sm:p-5 shadow-sm space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base font-extrabold text-slate-900 dark:text-white">
+                  E. {PART34_PARAPHRASE_TRAPS.length} Bẫy Paraphrase Nghe–Đọc, Biểu đồ (Graphic) &amp; Đổi ý Part 3–4
+                </h2>
+                <p className="text-xs text-slate-500 dark:text-slate-400">
+                  Nhận diện nhanh cách ETS đổi lời nói đời thường trong Audio sang văn phong trang trọng trong đáp án A/B/C/D và cách bắt bẫy Graphic / Đổi ý.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5 text-xs">
+                {(
+                  [
+                    { id: 'all', label: 'Tất cả' },
+                    { id: 'Paraphrase Nghe–Đọc', label: 'Paraphrase Nghe–Đọc' },
+                    { id: 'Bẫy Biểu đồ (Graphic)', label: 'Bẫy Biểu đồ' },
+                    { id: 'Đổi ý / Sửa thông tin', label: 'Đổi ý / Sửa tin' },
+                  ] as const
+                ).map((f) => (
+                  <button
+                    key={f.id}
+                    type="button"
+                    onClick={() => setPart34TrapFilter(f.id)}
+                    className={`rounded-lg px-2.5 py-1 font-semibold ${
+                      part34TrapFilter === f.id
+                        ? 'bg-indigo-600 text-white'
+                        : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    {f.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {filteredPart34Traps.map((trap) => {
+                const isSaved = savedSourceSet.has(trap.audioClue.toLowerCase());
+                return (
+                  <div
+                    key={trap.id}
+                    className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-800/40 p-3.5 space-y-2"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5">
+                        <span className="rounded-md bg-slate-900 dark:bg-slate-700 px-2 py-0.5 text-[10px] font-bold text-white">
+                          Part {trap.part}
+                        </span>
+                        <span
+                          className={`rounded-md px-2 py-0.5 text-[10px] font-bold ${
+                            trap.category === 'Bẫy Biểu đồ (Graphic)'
+                              ? 'bg-amber-100 text-amber-800 dark:bg-amber-950/60 dark:text-amber-300'
+                              : trap.category === 'Đổi ý / Sửa thông tin'
+                              ? 'bg-rose-100 text-rose-700 dark:bg-rose-950/60 dark:text-rose-300'
+                              : 'bg-sky-100 text-sky-700 dark:bg-sky-950/60 dark:text-sky-300'
+                          }`}
+                        >
+                          {trap.category}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => speakSingleText(trap.audioClue)}
+                          className="rounded-lg bg-sky-100 dark:bg-sky-950/70 p-1.5 text-sky-700 dark:text-sky-300 hover:bg-sky-200"
+                          title="Nghe câu mẫu trong Audio"
+                        >
+                          <Volume2 className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            void onSaveToSrs({
+                              sourcePhrase: trap.audioClue,
+                              targetPhrase: trap.optionParaphrase,
+                              meaning: trap.meaning,
+                              contextSentence: trap.trapTip,
+                            })
+                          }
+                          disabled={isSaved}
+                          className={`inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-bold ${
+                            isSaved
+                              ? 'bg-emerald-100 dark:bg-emerald-950/60 text-emerald-700 dark:text-emerald-300'
+                              : 'bg-indigo-100 dark:bg-indigo-950/60 text-indigo-700 dark:text-indigo-300 hover:bg-indigo-200'
+                          }`}
+                        >
+                          {isSaved ? <Check className="h-3 w-3" /> : <Plus className="h-3 w-3" />}
+                          {isSaved ? 'Đã lưu' : 'SRS'}
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="text-xs space-y-1">
+                      <div className="text-slate-700 dark:text-slate-300">
+                        <span className="font-bold text-sky-700 dark:text-sky-400">🎧 Audio nói:</span>{' '}
+                        “{trap.audioClue}”
+                      </div>
+                      <div className="text-slate-900 dark:text-white font-semibold">
+                        <span className="font-bold text-emerald-700 dark:text-emerald-400">📄 Đáp án ghi:</span>{' '}
+                        {trap.optionParaphrase}
+                      </div>
+                      <div className="text-[11px] font-medium text-indigo-700 dark:text-indigo-300">
+                        → {trap.meaning}
+                      </div>
+                      <div className="rounded-lg bg-white/80 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-700 px-2.5 py-1.5 text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+                        💡 {trap.trapTip}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
             </div>
           </div>
         </div>

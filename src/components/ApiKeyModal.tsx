@@ -262,7 +262,7 @@ export const ApiKeyModal: React.FC<ApiKeyModalProps> = ({
               </div>
               {isNearQuota && (
                 <p className="text-[11px] font-semibold text-amber-700 dark:text-amber-300">
-                  ⚠ Sắp chạm ngưỡng cảnh báo ngày ({quotaPct}%). Hãy chuyển sang chế độ <b>Phiếu trả lời PDF+MP3 (0 Token)</b> hoặc <b>Part 5 600 từ Offline</b>!
+                  ⚠ Sắp chạm ngưỡng cảnh báo ngày ({quotaPct}%). Hãy chuyển sang chế độ <b>Phiếu trả lời PDF+MP3 (0 Token)</b> hoặc <b>Part 5 900 từ Offline</b>!
                 </p>
               )}
             </div>

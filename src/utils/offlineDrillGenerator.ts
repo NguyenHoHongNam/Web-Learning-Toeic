@@ -180,7 +180,7 @@ function buildVocabClozeQuestion(
 }
 
 /**
- * Generates an unlimited 0-Token Offline Part 5 Vocabulary Cloze Exam directly from the 600-word bank!
+ * Generates an unlimited 0-Token Offline Part 5 Vocabulary Cloze Exam directly from the 900-word bank!
  */
 export function generateOfflineVocabPart5Exam(params: {
   allVocab: CoreVocabItem[];
@@ -223,7 +223,7 @@ export function generateOfflineVocabPart5Exam(params: {
   const label =
     params.topic && params.topic !== 'Tất cả'
       ? params.topic
-      : 'Tổng hợp 600 từ vựng TOEIC';
+      : `Tổng hợp ${params.allVocab.length} từ vựng TOEIC`;
 
   return {
     id: `offline_vocab_p5_${Date.now()}`,

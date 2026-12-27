@@ -1,4 +1,5 @@
 import type { ExamSet } from '../types/toeic';
+import { OFFLINE_READING_MASTERY_EXAMS } from './offlinePart7Mastery';
 
 function svgToDataUrl(svg: string): string {
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg.trim())}`;
@@ -1217,4 +1218,5 @@ Office Operations Coordinator, Solstice Architects`,
       },
     ],
   },
+  ...OFFLINE_READING_MASTERY_EXAMS,
 ];

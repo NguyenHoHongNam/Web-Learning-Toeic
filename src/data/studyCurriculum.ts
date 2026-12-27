@@ -7,8 +7,26 @@ import { VOCAB_UNITS_01_06 } from './vocab/unit01To06';
 import { VOCAB_UNITS_07_12 } from './vocab/unit07To12';
 import { VOCAB_UNITS_13_18 } from './vocab/unit13To18';
 import { VOCAB_UNITS_19_24 } from './vocab/unit19To24';
+import { VOCAB_UNITS_25_30 } from './vocab/unit25To30';
+import { VOCAB_UNITS_31_36 } from './vocab/unit31To36';
+import {
+  EXTRA_HOMOPHONE_PAIRS,
+  EXTRA_PART1_KEY_PHRASES,
+  EXTRA_PART2_INDIRECT_PATTERNS,
+  PART34_IMPLIED_MEANINGS,
+  PART34_PARAPHRASE_TRAPS,
+  type Part34ImpliedItem,
+  type Part34TrapItem,
+} from './listeningMastery';
 
-export type { CoreVocabItem, GrammarLesson, QuickCheckQuestion };
+export type {
+  CoreVocabItem,
+  GrammarLesson,
+  QuickCheckQuestion,
+  Part34ImpliedItem,
+  Part34TrapItem,
+};
+export { PART34_IMPLIED_MEANINGS, PART34_PARAPHRASE_TRAPS };
 
 export interface Part1PhraseItem {
   id: string;
@@ -46,13 +64,15 @@ export const GRAMMAR_LESSONS: GrammarLesson[] = [
   ...GRAMMAR_LESSONS_18_22,
 ];
 
-/* ==================== 600 TỪ VỰNG KINH DOANH CỐT LÕI TOEIC 800+ (24 UNIT × 25 TỪ) ==================== */
+/* ==================== 900 TỪ VỰNG KINH DOANH CỐT LÕI TOEIC 800–900+ (36 UNIT × 25 TỪ) ==================== */
 
 export const CORE_VOCABULARY: CoreVocabItem[] = [
   ...VOCAB_UNITS_01_06,
   ...VOCAB_UNITS_07_12,
   ...VOCAB_UNITS_13_18,
   ...VOCAB_UNITS_19_24,
+  ...VOCAB_UNITS_25_30,
+  ...VOCAB_UNITS_31_36,
 ];
 
 /* ==================== KHỞI ĐỘNG LISTENING (PART 1, PART 2 & ĐỒNG ÂM) ==================== */
@@ -76,6 +96,7 @@ export const PART1_KEY_PHRASES: Part1PhraseItem[] = [
   { id: 'p1p-16', phrase: 'cast shadows across the pavement', meaning: 'đổ bóng xuống vỉa hè / mặt đường', type: 'Trạng thái tĩnh (Vật/Cảnh)', example: 'Tall trees cast long shadows across the brick pavement.' },
   { id: 'p1p-17', phrase: 'overlooks the waterfront', meaning: 'nhìn ra bờ sông / bến cảng', type: 'Trạng thái tĩnh (Vật/Cảnh)', example: 'A wooden bench overlooks a calm harbor.' },
   { id: 'p1p-18', phrase: 'is mounted on the wall', meaning: 'được gắn cố định lên tường', type: 'Trạng thái tĩnh (Vật/Cảnh)', example: 'A flat-screen monitor has been mounted on the conference room wall.' },
+  ...EXTRA_PART1_KEY_PHRASES,
 ];
 
 export const PART2_INDIRECT_PATTERNS: Part2IndirectItem[] = [
@@ -89,6 +110,7 @@ export const PART2_INDIRECT_PATTERNS: Part2IndirectItem[] = [
   { id: 'p2i-08', question: 'You reserved the projector for Room 402, didn\'t you?', indirectAnswer: 'Oh, wasn\'t Mark supposed to handle the equipment?', meaning: 'Câu hỏi đuôi → bất ngờ vì nghĩ người khác lo việc đó', pattern: 'Đính chính trách nhiệm (Wasn\'t X handling that?)' },
   { id: 'p2i-09', question: 'Who is leading the new-hire orientation tomorrow?', indirectAnswer: 'HR hasn\'t announced the speaker yet.', meaning: 'Chưa có quyết định / chưa công bố chính thức', pattern: 'Chưa chốt (Hasn\'t been decided / announced yet)' },
   { id: 'p2i-10', question: 'Should we order lunch from Bistro Fresh again?', indirectAnswer: 'Actually, several people requested Thai food this time.', meaning: 'Gợi ý phương án thứ 3 thay thế câu hỏi Yes/No', pattern: 'Đề xuất phương án khác (Actually, ...)' },
+  ...EXTRA_PART2_INDIRECT_PATTERNS,
 ];
 
 export const HOMOPHONE_PAIRS: HomophonePair[] = [
@@ -104,4 +126,5 @@ export const HOMOPHONE_PAIRS: HomophonePair[] = [
   { id: 'hm-10', wordA: 'stationary', ipaA: '/ˈsteɪ.ʃə.ner.i/', meaningA: 'đứng yên cố định', wordB: 'stationery', ipaB: '/ˈsteɪ.ʃə.ner.i/', meaningB: 'văn phòng phẩm', tip: 'Đọc giống hệt nhau! Chú ý bối cảnh văn phòng (stationery supplies = giấy bút).' },
   { id: 'hm-11', wordA: 'statue', ipaA: '/ˈstætʃ.uː/', meaningA: 'bức tượng', wordB: 'status', ipaB: '/ˈsteɪ.təs/', meaningB: 'tình trạng, tiến độ', tip: 'Tranh công viên hay có "statue"; email công việc hay hỏi "order status".' },
   { id: 'hm-12', wordA: 'plant', ipaA: '/plænt/', meaningA: 'nhà máy / cây xanh', wordB: 'plan', ipaB: '/plæn/', meaningB: 'kế hoạch', tip: 'Trong TOEIC Business, "manufacturing plant" = nhà máy sản xuất (không phải cây cối!).' },
+  ...EXTRA_HOMOPHONE_PAIRS,
 ];

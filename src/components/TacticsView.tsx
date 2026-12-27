@@ -41,6 +41,7 @@ const PARAPHRASE_CATEGORIES = [
   'Finance & Billing',
   'Operations & Logistics',
   'Notices & Customer Service',
+  'Part 7 Reading Signals',
 ] as const;
 
 export const TacticsView: React.FC<TacticsViewProps> = ({

@@ -30,6 +30,8 @@ import type {
   ToeicPart,
 } from '../types/toeic';
 import { computeNextReview, createNewFlashcard, type SrsRating } from '../utils/srsAlgorithm';
+import { ETS_PARAPHRASES } from '../data/toeicTactics';
+import { CORE_VOCABULARY } from '../data/studyCurriculum';
 import { speakSingleText } from '../utils/ttsEngine';
 import { getMediaBlob } from '../db/storage';
 import {
@@ -1104,7 +1106,7 @@ export const MistakesAndSrsView: React.FC<MistakesAndSrsViewProps> = ({
                 </div>
                 <p className="text-xs text-slate-500 max-w-md mx-auto">
                   {flashcards.length === 0
-                    ? 'Hãy qua mục Cẩm nang 800+ (108 cặp Paraphrase ETS) hoặc kho 600 từ vựng bấm "Lưu SRS" để nạp thẻ học hằng ngày.'
+                    ? `Hãy qua mục Cẩm nang 800+ (${ETS_PARAPHRASES.length} cặp Paraphrase ETS) hoặc kho ${CORE_VOCABULARY.length} từ vựng bấm "Lưu SRS" để nạp thẻ học hằng ngày.`
                     : 'Các thẻ còn lại đang chờ tới chu kỳ 1–3–7–14 ngày. Bạn có thể bấm "Ôn tự do toàn bộ thẻ" hoặc bổ sung thêm thẻ mới.'}
                 </p>
                 {flashcards.length === 0 && (
@@ -1114,7 +1116,7 @@ export const MistakesAndSrsView: React.FC<MistakesAndSrsViewProps> = ({
                     className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-4 py-2 text-xs font-bold text-white hover:bg-indigo-700"
                   >
                     <Play className="h-3.5 w-3.5 fill-current" />
-                    Mở 108 cặp Paraphrase trong Cẩm nang 800+
+                    Mở {ETS_PARAPHRASES.length} cặp Paraphrase trong Cẩm nang 800+
                   </button>
                 )}
               </div>
