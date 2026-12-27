@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   AlertCircle,
+  CheckCircle2,
+  ClipboardCheck,
   ClipboardPaste,
   FileAudio,
   FileText,
@@ -8,6 +10,7 @@ import {
   ImagePlus,
   KeyRound,
   Loader2,
+  Play,
   Sparkles,
   Trash2,
   Upload,
@@ -21,17 +24,24 @@ import {
   getPdfPageCount,
   scrapeExamFromUrl,
 } from '../services/geminiService';
+import {
+  buildAnswerSheetExamSet,
+  getPresetRange,
+  parseRawAnswerKey,
+  type AnswerSheetPreset,
+} from '../utils/answerKeyParser';
 import { saveMediaBlob } from '../db/storage';
 import { ExamPreviewEditor } from './ExamPreviewEditor';
 
 interface ExamImportStudioProps {
   apiKey: string;
+  initialMode?: StudioMode;
   onOpenApiKeyModal: () => void;
   onSaveExam: (exam: ExamSet, startImmediately: boolean) => Promise<void>;
   onClose: () => void;
 }
 
-type StudioMode = 'file' | 'text' | 'ai' | 'url';
+export type StudioMode = 'answer_sheet' | 'file' | 'text' | 'ai' | 'url';
 
 const TOPIC_PRESETS = [
   'Business & Office Operations',
@@ -45,15 +55,28 @@ const TOPIC_PRESETS = [
 
 export const ExamImportStudio: React.FC<ExamImportStudioProps> = ({
   apiKey,
+  initialMode = 'answer_sheet',
   onOpenApiKeyModal,
   onSaveExam,
   onClose,
 }) => {
-  const [mode, setMode] = useState<StudioMode>('file');
+  const [mode, setMode] = useState<StudioMode>(initialMode);
   const [isProcessing, setIsProcessing] = useState(false);
   const [progressMsg, setProgressMsg] = useState('');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [draftExam, setDraftExam] = useState<ExamSet | null>(null);
+
+  // Mode 0: Zero-Token PDF + MP3 Answer Sheet (ETS / YBM / TNT)
+  const [sheetTitle, setSheetTitle] = useState('');
+  const [sheetPreset, setSheetPreset] = useState<AnswerSheetPreset>('full_200');
+  const [sheetCustomPart, setSheetCustomPart] = useState<ToeicPart>(5);
+  const [sheetCustomStart, setSheetCustomStart] = useState(1);
+  const [sheetCustomEnd, setSheetCustomEnd] = useState(30);
+  const [sheetPdfFile, setSheetPdfFile] = useState<File | null>(null);
+  const [sheetAudioFile, setSheetAudioFile] = useState<File | null>(null);
+  const [sheetRawKey, setSheetRawKey] = useState('');
+  const sheetPdfInputRef = useRef<HTMLInputElement>(null);
+  const sheetAudioInputRef = useRef<HTMLInputElement>(null);
 
   // Mode 1: Files (PDF + Multiple Images + Optional Local Audio)
   const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
@@ -251,6 +274,70 @@ export const ExamImportStudio: React.FC<ExamImportStudioProps> = ({
     }
   };
 
+  const handleCreateAnswerSheet = async (startImmediately: boolean) => {
+    setErrorMsg(null);
+    setIsProcessing(true);
+    setProgressMsg('Đang tạo phiếu trả lời chuẩn ETS (0 Token AI)...');
+
+    try {
+      let pdfBlobId: string | undefined;
+      let audioBlobId: string | undefined;
+
+      if (sheetPdfFile) {
+        setProgressMsg(`Đang lưu file PDF "${sheetPdfFile.name}" cục bộ vào IndexedDB...`);
+        pdfBlobId = `pdf_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+        await saveMediaBlob({
+          id: pdfBlobId,
+          blob: sheetPdfFile,
+          mimeType: sheetPdfFile.type || 'application/pdf',
+          name: sheetPdfFile.name,
+          createdAt: Date.now(),
+        });
+      }
+
+      if (sheetAudioFile) {
+        setProgressMsg(`Đang lưu file MP3 "${sheetAudioFile.name}" cục bộ vào IndexedDB...`);
+        audioBlobId = `audio_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+        await saveMediaBlob({
+          id: audioBlobId,
+          blob: sheetAudioFile,
+          mimeType: sheetAudioFile.type || 'audio/mpeg',
+          name: sheetAudioFile.name,
+          createdAt: Date.now(),
+        });
+      }
+
+      const range = getPresetRange(sheetPreset, sheetCustomStart, sheetCustomEnd);
+      const parsed = parseRawAnswerKey(sheetRawKey, range.start);
+      const autoTitle =
+        sheetTitle.trim() ||
+        (sheetPdfFile
+          ? sheetPdfFile.name.replace(/\.pdf$/i, '')
+          : `ETS/YBM Answer Sheet (${range.start}–${range.end})`);
+
+      const exam = buildAnswerSheetExamSet({
+        title: autoTitle,
+        preset: sheetPreset,
+        customPart: sheetCustomPart,
+        customStart: sheetCustomStart,
+        customEnd: sheetCustomEnd,
+        parsedKey: parsed.answers,
+        pdfBlobId,
+        audioBlobId,
+        pdfFileName: sheetPdfFile?.name,
+        audioFileName: sheetAudioFile?.name,
+      });
+
+      await onSaveExam(exam, startImmediately);
+      onClose();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Lỗi tạo phiếu trả lời.');
+    } finally {
+      setIsProcessing(false);
+      setProgressMsg('');
+    }
+  };
+
   const handleRunUrlScrape = async () => {
     if (!requireApiKeyOrWarn()) return;
     setIsProcessing(true);
@@ -309,13 +396,13 @@ export const ExamImportStudio: React.FC<ExamImportStudioProps> = ({
         </button>
       </div>
 
-      {/* API Key Warning if missing */}
-      {!apiKey.trim() && (
+      {/* API Key Warning if missing (not required for 0-Token Answer Sheet mode!) */}
+      {!apiKey.trim() && mode !== 'answer_sheet' && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-300 dark:border-amber-800 bg-amber-50 dark:bg-amber-950/40 px-4 py-3 text-xs text-amber-950 dark:text-amber-200">
           <div className="flex items-center gap-2">
             <KeyRound className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0" />
             <span>
-              Chưa có <b>Gemini API Key</b>. Hãy nhập Key từ Google AI Studio để kích hoạt bóc tách PDF/Ảnh, cào URL và AI sinh đề.
+              Chưa có <b>Gemini API Key</b>. Hãy nhập Key từ Google AI Studio để kích hoạt bóc tách PDF/Ảnh, cào URL và AI sinh đề (hoặc dùng <b>Chế độ Phiếu trả lời PDF + MP3</b> hoàn toàn <b>0 Token AI</b>!).
             </span>
           </div>
           <button
@@ -328,14 +415,20 @@ export const ExamImportStudio: React.FC<ExamImportStudioProps> = ({
         </div>
       )}
 
-      {/* 4 Modes Tab Bar */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
+      {/* 5 Modes Tab Bar (0-Token PDF+MP3 Answer Sheet FIRST!) */}
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-2.5">
         {(
           [
             {
+              id: 'answer_sheet',
+              title: '0. Phiếu trả lời PDF+MP3',
+              sub: '0 Token AI • ETS/YBM/TNT',
+              icon: <ClipboardCheck className="h-4 w-4 text-emerald-500" />,
+            },
+            {
               id: 'file',
-              title: '1. Ảnh (Ctrl+V) / PDF + MP3',
-              sub: 'Vũ khí chính cho đề ETS thật',
+              title: '1. AI Đọc Ảnh / PDF',
+              sub: 'Ctrl+V ảnh / cắt trang PDF',
               icon: <ImagePlus className="h-4 w-4" />,
             },
             {
@@ -368,14 +461,18 @@ export const ExamImportStudio: React.FC<ExamImportStudioProps> = ({
             }}
             className={`text-left rounded-2xl border p-3.5 transition-all ${
               mode === tab.id
-                ? 'border-indigo-500 bg-indigo-50/80 dark:bg-indigo-950/50 ring-2 ring-indigo-500/20'
+                ? tab.id === 'answer_sheet'
+                  ? 'border-emerald-500 bg-emerald-50/80 dark:bg-emerald-950/40 ring-2 ring-emerald-500/20'
+                  : 'border-indigo-500 bg-indigo-50/80 dark:bg-indigo-950/50 ring-2 ring-indigo-500/20'
                 : 'border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 hover:border-slate-300 dark:hover:border-slate-700'
             }`}
           >
             <div
-              className={`flex items-center gap-2 text-xs sm:text-sm font-bold ${
+              className={`flex items-center gap-2 text-xs font-bold ${
                 mode === tab.id
-                  ? 'text-indigo-700 dark:text-indigo-300'
+                  ? tab.id === 'answer_sheet'
+                    ? 'text-emerald-700 dark:text-emerald-300'
+                    : 'text-indigo-700 dark:text-indigo-300'
                   : 'text-slate-900 dark:text-white'
               }`}
             >
@@ -415,6 +512,203 @@ export const ExamImportStudio: React.FC<ExamImportStudioProps> = ({
           )}
         </div>
       )}
+
+      {/* ==================== MODE 0: ZERO-TOKEN PDF + MP3 ANSWER SHEET (ETS / YBM / TNT) ==================== */}
+      {mode === 'answer_sheet' && (() => {
+        const range = getPresetRange(sheetPreset, sheetCustomStart, sheetCustomEnd);
+        const parsedPreview = parseRawAnswerKey(sheetRawKey, range.start);
+        const totalExpected = range.end - range.start + 1;
+
+        return (
+          <div className="rounded-2xl border-2 border-emerald-200 dark:border-emerald-900/60 bg-white dark:bg-slate-900 p-5 sm:p-6 shadow-sm space-y-5">
+            <div className="rounded-xl bg-emerald-50/80 dark:bg-emerald-950/35 border border-emerald-200 dark:border-emerald-800/70 p-4 text-xs text-emerald-950 dark:text-emerald-200 leading-relaxed">
+              <b>Tiết kiệm 100% Token AI (0 request Gemini):</b> Mở trực tiếp file <b>PDF</b> + băng <b>MP3</b> từ bộ <b>ETS 2023 / YBM 2025 / TNT TOEIC</b> trong máy, tô đáp án trên phiếu 200 câu chuẩn phòng thi và dán bảng đáp án cuối sách để chấm tự động + quy đổi điểm ETS 10–990!
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                  Tên bộ đề
+                </label>
+                <input
+                  type="text"
+                  value={sheetTitle}
+                  onChange={(e) => setSheetTitle(e.target.value)}
+                  placeholder="VD: ETS 2023 Test 1 (Full 200 câu)"
+                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3.5 py-2 text-sm text-slate-900 dark:text-white focus:border-emerald-500 focus:outline-none"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1.5">
+                  Cấu trúc phiếu trả lời
+                </label>
+                <select
+                  value={sheetPreset}
+                  onChange={(e) => setSheetPreset(e.target.value as AnswerSheetPreset)}
+                  className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3.5 py-2 text-sm text-slate-900 dark:text-white focus:border-emerald-500 focus:outline-none"
+                >
+                  <option value="full_200">Full Test chuẩn ETS (Câu 1–200 • 120 phút)</option>
+                  <option value="listening_100">Chỉ Listening (Câu 1–100 • 45 phút)</option>
+                  <option value="reading_100">Chỉ Reading (Câu 101–200 • 75 phút)</option>
+                  <option value="mini_100">Mini Test (Câu 1–100 đủ Part 1–7 • 60 phút)</option>
+                  <option value="custom_part">Tùy chỉnh khoảng câu / 1 Part lẻ (TNT, 1560 câu...)</option>
+                </select>
+              </div>
+            </div>
+
+            {sheetPreset === 'custom_part' && (
+              <div className="grid grid-cols-3 gap-3 rounded-xl bg-slate-50 dark:bg-slate-800/60 p-3.5 text-xs">
+                <div>
+                  <label className="block font-semibold mb-1">Thuộc Part</label>
+                  <select
+                    value={sheetCustomPart}
+                    onChange={(e) => setSheetCustomPart(Number(e.target.value) as ToeicPart)}
+                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5"
+                  >
+                    {[1, 2, 3, 4, 5, 6, 7].map((p) => (
+                      <option key={p} value={p}>
+                        Part {p}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">Từ câu số</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={500}
+                    value={sheetCustomStart}
+                    onChange={(e) => setSheetCustomStart(Math.max(1, Number(e.target.value) || 1))}
+                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1">Đến câu số</label>
+                  <input
+                    type="number"
+                    min={sheetCustomStart}
+                    max={500}
+                    value={sheetCustomEnd}
+                    onChange={(e) =>
+                      setSheetCustomEnd(Math.max(sheetCustomStart, Number(e.target.value) || sheetCustomStart))
+                    }
+                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5"
+                  />
+                </div>
+              </div>
+            )}
+
+            {/* Local PDF & MP3 Pickers */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40 p-4 space-y-2">
+                <input
+                  ref={sheetPdfInputRef}
+                  type="file"
+                  accept="application/pdf,.pdf"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) setSheetPdfFile(f);
+                    e.target.value = '';
+                  }}
+                />
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs font-bold text-slate-800 dark:text-slate-200">
+                    <FileText className="h-4 w-4 text-rose-500" />
+                    File đề thi PDF (tùy chọn)
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => sheetPdfInputRef.current?.click()}
+                    className="rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-2.5 py-1 text-[11px] font-bold hover:bg-slate-100"
+                  >
+                    {sheetPdfFile ? 'Đổi PDF' : 'Chọn PDF'}
+                  </button>
+                </div>
+                <div className="text-[11px] text-slate-500 truncate">
+                  {sheetPdfFile
+                    ? `✓ ${sheetPdfFile.name} (${(sheetPdfFile.size / (1024 * 1024)).toFixed(1)} MB)`
+                    : 'Mở đọc trực tiếp trong app (hoặc bỏ trống nếu xem sách giấy).'}
+                </div>
+              </div>
+
+              <div className="rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50/70 dark:bg-slate-800/40 p-4 space-y-2">
+                <input
+                  ref={sheetAudioInputRef}
+                  type="file"
+                  accept="audio/mpeg,audio/wav,.mp3,.wav"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) setSheetAudioFile(f);
+                    e.target.value = '';
+                  }}
+                />
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs font-bold text-slate-800 dark:text-slate-200">
+                    <FileAudio className="h-4 w-4 text-sky-500" />
+                    File băng nghe MP3 (tùy chọn)
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => sheetAudioInputRef.current?.click()}
+                    className="rounded-lg border border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900 px-2.5 py-1 text-[11px] font-bold hover:bg-slate-100"
+                  >
+                    {sheetAudioFile ? 'Đổi MP3' : 'Chọn MP3'}
+                  </button>
+                </div>
+                <div className="text-[11px] text-slate-500 truncate">
+                  {sheetAudioFile
+                    ? `✓ ${sheetAudioFile.name} (${(sheetAudioFile.size / (1024 * 1024)).toFixed(1)} MB)`
+                    : 'Hỗ trợ cả Chế độ nghe thi thật khóa tua & A–B Loop.'}
+                </div>
+              </div>
+            </div>
+
+            {/* Raw Answer Key Box */}
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <label className="text-xs font-semibold text-slate-700 dark:text-slate-300">
+                  Dán bảng đáp án cuối sách (có thể để trống rồi dán sau khi làm xong!)
+                </label>
+                <span className="inline-flex items-center gap-1 rounded-full bg-slate-100 dark:bg-slate-800 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
+                  <CheckCircle2 className="h-3 w-3" />
+                  Nhận diện: {parsedPreview.count} / {totalExpected} câu
+                </span>
+              </div>
+              <textarea
+                rows={4}
+                value={sheetRawKey}
+                onChange={(e) => setSheetRawKey(e.target.value)}
+                placeholder={`Chấp nhận mọi kiểu copy từ sách ETS / YBM / TNT:\n• 1A 2C 3B 4D 5A 6B ...\n• 1. A   2. C   3. B   4. D\n• Hoặc dán nguyên chuỗi chữ: A C B D A B C ...`}
+                className="w-full rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 p-3 font-mono text-xs text-slate-900 dark:text-white focus:border-emerald-500 focus:outline-none"
+              />
+            </div>
+
+            <div className="flex flex-wrap justify-end gap-2.5 pt-2 border-t border-slate-100 dark:border-slate-800">
+              <button
+                type="button"
+                disabled={isProcessing}
+                onClick={() => void handleCreateAnswerSheet(false)}
+                className="rounded-xl border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 px-4 py-2.5 text-xs font-bold text-slate-700 dark:text-slate-200 hover:bg-slate-100 disabled:opacity-50"
+              >
+                Lưu vào Ngân hàng đề
+              </button>
+              <button
+                type="button"
+                disabled={isProcessing}
+                onClick={() => void handleCreateAnswerSheet(true)}
+                className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 px-5 py-2.5 text-xs font-extrabold text-white shadow-sm disabled:opacity-50"
+              >
+                <Play className="h-4 w-4 fill-current" />
+                Tạo &amp; Mở Phiếu trả lời ngay (0 Token)
+              </button>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* ==================== MODE 1: IMAGES (Ctrl+V) / PDF + LOCAL AUDIO ==================== */}
       {mode === 'file' && (

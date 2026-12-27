@@ -4,6 +4,7 @@ import {
   Bookmark,
   FileAudio,
   Loader2,
+  Lock,
   Pause,
   Play,
   Repeat,
@@ -11,6 +12,7 @@ import {
   RotateCw,
   Sparkles,
   Trash2,
+  Unlock,
   Upload,
   Volume2,
 } from 'lucide-react';
@@ -34,6 +36,8 @@ interface LocalAudioPlayerProps {
   compact?: boolean;
   /** When true (in ExamRoom), binds Space (play/pause) and J (-5s seek) */
   keyboardActive?: boolean;
+  /** Feature D: Strict Listening Exam Mode — plays continuously at 1.0x, locks pause & seeking */
+  strictExamMode?: boolean;
 }
 
 function fmtSec(sec: number): string {
@@ -53,6 +57,7 @@ export const LocalAudioPlayer: React.FC<LocalAudioPlayerProps> = ({
   onOpenApiKeyModal,
   compact = false,
   keyboardActive = false,
+  strictExamMode = false,
 }) => {
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const filePickerRef = useRef<HTMLInputElement | null>(null);
@@ -66,6 +71,10 @@ export const LocalAudioPlayer: React.FC<LocalAudioPlayerProps> = ({
   const [currentTime, setCurrentTime] = useState(0);
   const [duration, setDuration] = useState(0);
   const [playbackRate, setPlaybackRate] = useState(1.0);
+  const [strictUnlocked, setStrictUnlocked] = useState(false);
+  const [hasStartedStrict, setHasStartedStrict] = useState(false);
+
+  const isStrictLocked = strictExamMode && !strictUnlocked;
 
   // Manual A–B Loop
   const [loopA, setLoopA] = useState<number | null>(null);
@@ -105,12 +114,12 @@ export const LocalAudioPlayer: React.FC<LocalAudioPlayerProps> = ({
     };
   }, [audioBlobId]);
 
-  // Keep playbackRate synced on <audio>
+  // Keep playbackRate synced on <audio> (force 1.0x in Strict Exam Mode)
   useEffect(() => {
     if (audioRef.current) {
-      audioRef.current.playbackRate = playbackRate;
+      audioRef.current.playbackRate = isStrictLocked ? 1.0 : playbackRate;
     }
-  }, [playbackRate, audioUrl]);
+  }, [playbackRate, audioUrl, isStrictLocked]);
 
   // Jump to group's saved audioStartTime when switching groups
   const prevGroupRef = useRef<string>(group.id);
@@ -136,34 +145,43 @@ export const LocalAudioPlayer: React.FC<LocalAudioPlayerProps> = ({
     const el = audioRef.current;
     if (!el) return;
     if (el.paused) {
+      if (isStrictLocked) setHasStartedStrict(true);
       void el.play().catch(() => {});
-    } else {
+    } else if (!isStrictLocked) {
       el.pause();
     }
-  }, []);
+  }, [isStrictLocked]);
 
-  const seekBy = useCallback((deltaSeconds: number) => {
-    const el = audioRef.current;
-    if (!el) return;
-    const next = Math.max(0, Math.min(el.duration || 0, el.currentTime + deltaSeconds));
-    el.currentTime = next;
-    setCurrentTime(next);
-  }, []);
+  const seekBy = useCallback(
+    (deltaSeconds: number) => {
+      if (isStrictLocked) return;
+      const el = audioRef.current;
+      if (!el) return;
+      const next = Math.max(0, Math.min(el.duration || 0, el.currentTime + deltaSeconds));
+      el.currentTime = next;
+      setCurrentTime(next);
+    },
+    [isStrictLocked]
+  );
 
-  const jumpToTime = useCallback((targetSec: number, autoPlay = false) => {
-    const el = audioRef.current;
-    if (!el) return;
-    const clamped = Math.max(0, Math.min(el.duration || targetSec, targetSec));
-    el.currentTime = clamped;
-    setCurrentTime(clamped);
-    if (autoPlay) {
-      void el.play().catch(() => {});
-    }
-  }, []);
+  const jumpToTime = useCallback(
+    (targetSec: number, autoPlay = false) => {
+      if (isStrictLocked) return;
+      const el = audioRef.current;
+      if (!el) return;
+      const clamped = Math.max(0, Math.min(el.duration || targetSec, targetSec));
+      el.currentTime = clamped;
+      setCurrentTime(clamped);
+      if (autoPlay) {
+        void el.play().catch(() => {});
+      }
+    },
+    [isStrictLocked]
+  );
 
-  // Optional keyboard bindings (Space = play/pause, J = -5s)
+  // Optional keyboard bindings (Space = play/pause, J = -5s; locked during Strict Exam Mode)
   useEffect(() => {
-    if (!keyboardActive || !audioUrl) return;
+    if (!keyboardActive || !audioUrl || isStrictLocked) return;
     const onKey = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
       if (
@@ -184,7 +202,7 @@ export const LocalAudioPlayer: React.FC<LocalAudioPlayerProps> = ({
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [keyboardActive, audioUrl, togglePlay, seekBy]);
+  }, [keyboardActive, audioUrl, isStrictLocked, togglePlay, seekBy]);
 
   const handleTimeUpdate = () => {
     const el = audioRef.current;
@@ -374,6 +392,33 @@ export const LocalAudioPlayer: React.FC<LocalAudioPlayerProps> = ({
         />
       )}
 
+      {/* Strict Listening Exam Mode Banner */}
+      {isStrictLocked && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 px-3 py-2 text-xs text-rose-800 dark:text-rose-200">
+          <div className="flex items-center gap-1.5 font-bold">
+            <Lock className="h-3.5 w-3.5 text-rose-600 dark:text-rose-400 shrink-0" />
+            <span>
+              Chế độ Nghe thi thật ETS: Chạy liền mạch 1.0x — Đã khóa Tạm dừng &amp; Tua lại!
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              if (
+                window.confirm(
+                  'Mở khóa trình phát âm thanh? (Bài thi sẽ không còn ở chế độ nghe thi thật nghiêm ngặt nữa)'
+                )
+              ) {
+                setStrictUnlocked(true);
+              }
+            }}
+            className="inline-flex items-center gap-1 rounded-lg border border-rose-300 dark:border-rose-700 bg-white/80 dark:bg-slate-900 px-2 py-0.5 text-[11px] font-semibold text-rose-700 dark:text-rose-300 hover:bg-rose-100"
+          >
+            <Unlock className="h-3 w-3" /> Mở khóa
+          </button>
+        </div>
+      )}
+
       {/* Top Info + Speed */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
@@ -385,28 +430,36 @@ export const LocalAudioPlayer: React.FC<LocalAudioPlayerProps> = ({
               {fileName}
             </div>
             <div className="text-[11px] text-slate-500 dark:text-slate-400">
-              Trình phát MP3 cục bộ (ETS / YBM / TNT)
+              {isStrictLocked
+                ? 'Thi nghe thật chuẩn ETS (1.0x cố định)'
+                : 'Trình phát MP3 cục bộ (ETS / YBM / TNT)'}
             </div>
           </div>
         </div>
 
-        {/* Speed Selector */}
-        <div className="flex items-center gap-0.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-1 text-xs">
-          {[0.8, 1.0, 1.2].map((r) => (
-            <button
-              key={r}
-              type="button"
-              onClick={() => setPlaybackRate(r)}
-              className={`rounded-lg px-2 py-0.5 font-mono font-bold transition-colors ${
-                playbackRate === r
-                  ? 'bg-emerald-600 text-white'
-                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
-              }`}
-            >
-              {r.toFixed(1)}x
-            </button>
-          ))}
-        </div>
+        {/* Speed Selector (hidden/locked in Strict Exam Mode) */}
+        {isStrictLocked ? (
+          <span className="rounded-lg bg-rose-100 dark:bg-rose-950/60 px-2.5 py-1 font-mono text-[11px] font-bold text-rose-700 dark:text-rose-300">
+            1.0x LOCKED
+          </span>
+        ) : (
+          <div className="flex items-center gap-0.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 p-1 text-xs">
+            {[0.8, 1.0, 1.2].map((r) => (
+              <button
+                key={r}
+                type="button"
+                onClick={() => setPlaybackRate(r)}
+                className={`rounded-lg px-2 py-0.5 font-mono font-bold transition-colors ${
+                  playbackRate === r
+                    ? 'bg-emerald-600 text-white'
+                    : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-700'
+                }`}
+              >
+                {r.toFixed(1)}x
+              </button>
+            ))}
+          </div>
+        )}
       </div>
 
       {/* Main Transport + Scrubber */}
@@ -415,41 +468,52 @@ export const LocalAudioPlayer: React.FC<LocalAudioPlayerProps> = ({
           <button
             type="button"
             onClick={togglePlay}
-            disabled={!audioUrl}
-            className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-emerald-700 disabled:opacity-40"
+            disabled={!audioUrl || (isStrictLocked && hasStartedStrict && isPlaying)}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-emerald-700 disabled:opacity-50"
           >
             {isPlaying ? (
-              <>
-                <Pause className="h-3.5 w-3.5 fill-current" />
-                Tạm dừng
-              </>
+              isStrictLocked ? (
+                <>
+                  <Lock className="h-3.5 w-3.5" />
+                  Đang phát liền mạch...
+                </>
+              ) : (
+                <>
+                  <Pause className="h-3.5 w-3.5 fill-current" />
+                  Tạm dừng
+                </>
+              )
             ) : (
               <>
                 <Play className="h-3.5 w-3.5 fill-current" />
-                Phát MP3
+                {isStrictLocked ? 'Bắt đầu phát đề Nghe (1 lượt)' : 'Phát MP3'}
               </>
             )}
           </button>
 
-          <button
-            type="button"
-            onClick={() => seekBy(-5)}
-            className="inline-flex items-center gap-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700"
-            title="Tua lùi 5 giây (Phím J)"
-          >
-            <RotateCcw className="h-3.5 w-3.5" />
-            -5s
-          </button>
+          {!isStrictLocked && (
+            <>
+              <button
+                type="button"
+                onClick={() => seekBy(-5)}
+                className="inline-flex items-center gap-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700"
+                title="Tua lùi 5 giây (Phím J)"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                -5s
+              </button>
 
-          <button
-            type="button"
-            onClick={() => seekBy(5)}
-            className="inline-flex items-center gap-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700"
-            title="Tua tới 5 giây"
-          >
-            +5s
-            <RotateCw className="h-3.5 w-3.5" />
-          </button>
+              <button
+                type="button"
+                onClick={() => seekBy(5)}
+                className="inline-flex items-center gap-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-2.5 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-700"
+                title="Tua tới 5 giây"
+              >
+                +5s
+                <RotateCw className="h-3.5 w-3.5" />
+              </button>
+            </>
+          )}
 
           <div className="ml-auto flex items-center gap-1.5 font-mono text-xs font-bold text-slate-700 dark:text-slate-200">
             <Volume2 className={`h-3.5 w-3.5 ${isPlaying ? 'text-emerald-500 animate-pulse' : 'text-slate-400'}`} />
@@ -459,10 +523,10 @@ export const LocalAudioPlayer: React.FC<LocalAudioPlayerProps> = ({
           </div>
         </div>
 
-        {/* Interactive Timeline with A-B Loop Highlight */}
+        {/* Interactive Timeline with A-B Loop Highlight (locked against scrubbing in Strict Exam Mode) */}
         <div className="relative pt-1 pb-1">
           <div className="relative h-2.5 w-full rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden">
-            {loopAPct !== null && loopBPct !== null && (
+            {!isStrictLocked && loopAPct !== null && loopBPct !== null && (
               <div
                 className="absolute inset-y-0 bg-amber-400/60 dark:bg-amber-500/50"
                 style={{
@@ -476,77 +540,81 @@ export const LocalAudioPlayer: React.FC<LocalAudioPlayerProps> = ({
               style={{ width: `${pct}%` }}
             />
           </div>
-          <input
-            type="range"
-            min={0}
-            max={duration || 100}
-            step={0.1}
-            value={currentTime}
-            onChange={(e) => jumpToTime(Number(e.target.value))}
-            aria-label="Audio timeline"
-            className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
-          />
+          {!isStrictLocked && (
+            <input
+              type="range"
+              min={0}
+              max={duration || 100}
+              step={0.1}
+              value={currentTime}
+              onChange={(e) => jumpToTime(Number(e.target.value))}
+              aria-label="Audio timeline"
+              className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+            />
+          )}
         </div>
       </div>
 
-      {/* Manual A–B Loop Controls */}
-      <div className="flex flex-wrap items-center gap-1.5 text-xs pt-1 border-t border-emerald-200/60 dark:border-emerald-900/50">
-        <span className="inline-flex items-center gap-1 font-bold text-slate-600 dark:text-slate-300 mr-1">
-          <Repeat className={`h-3.5 w-3.5 ${isLoopEnabled ? 'text-amber-500' : 'text-slate-400'}`} />
-          Lặp A–B:
-        </span>
+      {/* Manual A–B Loop Controls (hidden during Strict Exam Mode) */}
+      {!isStrictLocked && (
+        <div className="flex flex-wrap items-center gap-1.5 text-xs pt-1 border-t border-emerald-200/60 dark:border-emerald-900/50">
+          <span className="inline-flex items-center gap-1 font-bold text-slate-600 dark:text-slate-300 mr-1">
+            <Repeat className={`h-3.5 w-3.5 ${isLoopEnabled ? 'text-amber-500' : 'text-slate-400'}`} />
+            Lặp A–B:
+          </span>
 
-        <button
-          type="button"
-          onClick={handleSetLoopA}
-          className={`rounded-lg border px-2.5 py-1 font-semibold transition-colors ${
-            loopA !== null
-              ? 'border-amber-400 bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-200'
-              : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100'
-          }`}
-        >
-          Đặt A {loopA !== null ? `(${fmtSec(loopA)})` : ''}
-        </button>
+          <button
+            type="button"
+            onClick={handleSetLoopA}
+            className={`rounded-lg border px-2.5 py-1 font-semibold transition-colors ${
+              loopA !== null
+                ? 'border-amber-400 bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-200'
+                : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100'
+            }`}
+          >
+            Đặt A {loopA !== null ? `(${fmtSec(loopA)})` : ''}
+          </button>
 
-        <button
-          type="button"
-          onClick={handleSetLoopB}
-          className={`rounded-lg border px-2.5 py-1 font-semibold transition-colors ${
-            loopB !== null
-              ? 'border-amber-400 bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-200'
-              : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100'
-          }`}
-        >
-          Đặt B {loopB !== null ? `(${fmtSec(loopB)})` : ''}
-        </button>
+          <button
+            type="button"
+            onClick={handleSetLoopB}
+            className={`rounded-lg border px-2.5 py-1 font-semibold transition-colors ${
+              loopB !== null
+                ? 'border-amber-400 bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-200'
+                : 'border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-300 hover:bg-slate-100'
+            }`}
+          >
+            Đặt B {loopB !== null ? `(${fmtSec(loopB)})` : ''}
+          </button>
 
-        {loopA !== null && loopB !== null && (
-          <>
-            <button
-              type="button"
-              onClick={() => setIsLoopEnabled((v) => !v)}
-              className={`rounded-lg px-2.5 py-1 font-bold ${
-                isLoopEnabled
-                  ? 'bg-amber-500 text-white'
-                  : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200'
-              }`}
-            >
-              {isLoopEnabled ? 'Đang lặp A–B' : 'Bật lặp'}
-            </button>
-            <button
-              type="button"
-              onClick={handleClearLoop}
-              className="rounded-lg p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
-              title="Xóa lặp A–B"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-            </button>
-          </>
-        )}
-      </div>
+          {loopA !== null && loopB !== null && (
+            <>
+              <button
+                type="button"
+                onClick={() => setIsLoopEnabled((v) => !v)}
+                className={`rounded-lg px-2.5 py-1 font-bold ${
+                  isLoopEnabled
+                    ? 'bg-amber-500 text-white'
+                    : 'bg-slate-200 dark:bg-slate-700 text-slate-700 dark:text-slate-200'
+                }`}
+              >
+                {isLoopEnabled ? 'Đang lặp A–B' : 'Bật lặp'}
+              </button>
+              <button
+                type="button"
+                onClick={handleClearLoop}
+                className="rounded-lg p-1 text-slate-400 hover:bg-rose-50 hover:text-rose-600"
+                title="Xóa lặp A–B"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            </>
+          )}
+        </div>
+      )}
 
-      {/* 1-click QuestionGroup Timestamp Tagging + AI Transcript Slice */}
-      {!compact && onUpdateGroupTiming && (
+      {/* 1-click QuestionGroup Timestamp Tagging + AI Transcript Slice (hidden during Strict Exam Mode) */}
+      {!compact && !isStrictLocked && onUpdateGroupTiming && (
         <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-emerald-200/60 dark:border-emerald-900/50 text-xs">
           <div className="flex flex-wrap items-center gap-1.5">
             <span className="inline-flex items-center gap-1 font-bold text-slate-600 dark:text-slate-300">

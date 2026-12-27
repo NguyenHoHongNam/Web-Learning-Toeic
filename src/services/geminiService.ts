@@ -14,8 +14,13 @@ import type {
   QuestionGroup,
   ToeicPart,
 } from '../types/toeic';
-import { cacheExplanation, getCachedExplanation } from '../db/storage';
+import { cacheExplanation, getCachedExplanation, loadUserSettings } from '../db/storage';
 import { PART_PACING_RULES } from '../utils/etsScoring';
+import {
+  recordAiCacheHit,
+  recordAiCall,
+  type AiFeatureCategory,
+} from '../utils/aiQuotaTracker';
 
 export const GEMINI_MODEL = 'gemini-3.5-flash-lite';
 
@@ -74,10 +79,12 @@ type GenerateRequestWithoutModel = Omit<
 /**
  * Calls Gemini `generateContent` using the active model, automatically falling back across
  * newer Flash models (and dynamic `models.list()` discovery) if Google retires a model (HTTP 404).
+ * Also tracks daily AI call usage for the Quota Monitor.
  */
 async function generateWithFallback(
   ai: GoogleGenAI,
-  request: GenerateRequestWithoutModel
+  request: GenerateRequestWithoutModel,
+  feature: AiFeatureCategory = 'exam_gen'
 ): Promise<{
   response: Awaited<ReturnType<GoogleGenAI['models']['generateContent']>>;
   usedModel: string;
@@ -102,6 +109,10 @@ async function generateWithFallback(
       if (model !== preferred) {
         setActiveGeminiModel(model);
       }
+      const approxChars =
+        (typeof request.contents === 'string' ? request.contents.length : 4000) +
+        (response.text?.length ?? 1000);
+      recordAiCall(feature, approxChars);
       return { response, usedModel: model };
     } catch (err) {
       lastErr = err;
@@ -139,6 +150,10 @@ async function generateWithFallback(
           ...request,
         });
         setActiveGeminiModel(model);
+        const approxChars =
+          (typeof request.contents === 'string' ? request.contents.length : 4000) +
+          (response.text?.length ?? 1000);
+        recordAiCall(feature, approxChars);
         return { response, usedModel: model };
       } catch (err) {
         lastErr = err;
@@ -536,13 +551,17 @@ export async function testGeminiConnection(apiKey: string): Promise<{
   const started = performance.now();
   try {
     const ai = createClient(apiKey);
-    const { response: res, usedModel } = await generateWithFallback(ai, {
-      contents: 'Reply with exact JSON: {"status":"ok"}',
-      config: {
-        responseMimeType: 'application/json',
-        maxOutputTokens: 32,
+    const { response: res, usedModel } = await generateWithFallback(
+      ai,
+      {
+        contents: 'Reply with exact JSON: {"status":"ok"}',
+        config: {
+          responseMimeType: 'application/json',
+          maxOutputTokens: 32,
+        },
       },
-    });
+      'connection_test'
+    );
     const latencyMs = Math.round(performance.now() - started);
     if (res.text) {
       return {
@@ -734,22 +753,26 @@ RULES:
       const base64Pdf = arrayBufferToBase64(chunkBytes);
 
       try {
-        const { response: res } = await generateWithFallback(ai, {
-          contents: [
-            {
-              inlineData: {
-                mimeType: 'application/pdf',
-                data: base64Pdf,
+        const { response: res } = await generateWithFallback(
+          ai,
+          {
+            contents: [
+              {
+                inlineData: {
+                  mimeType: 'application/pdf',
+                  data: base64Pdf,
+                },
               },
+              { text: extractionInstruction },
+            ],
+            config: {
+              responseMimeType: 'application/json',
+              responseSchema: examGroupsResponseSchema,
+              temperature: 0.1,
             },
-            { text: extractionInstruction },
-          ],
-          config: {
-            responseMimeType: 'application/json',
-            responseSchema: examGroupsResponseSchema,
-            temperature: 0.1,
           },
-        });
+          'pdf_ocr'
+        );
 
         const parsed = parseJsonSafe<{ suggestedTitle?: string; groups: RawGroupFromAI[] }>(
           res.text
@@ -793,14 +816,18 @@ RULES:
       parts.push({ text: extractionInstruction });
 
       try {
-        const { response: res } = await generateWithFallback(ai, {
-          contents: parts,
-          config: {
-            responseMimeType: 'application/json',
-            responseSchema: examGroupsResponseSchema,
-            temperature: 0.1,
+        const { response: res } = await generateWithFallback(
+          ai,
+          {
+            contents: parts,
+            config: {
+              responseMimeType: 'application/json',
+              responseSchema: examGroupsResponseSchema,
+              temperature: 0.1,
+            },
           },
-        });
+          'pdf_ocr'
+        );
 
         const parsed = parseJsonSafe<{ suggestedTitle?: string; groups: RawGroupFromAI[] }>(
           res.text
@@ -894,14 +921,18 @@ RAW CONTENT:
 ${chunks[i]}`;
 
     try {
-      const { response: res } = await generateWithFallback(ai, {
-        contents: prompt,
-        config: {
-          responseMimeType: 'application/json',
-          responseSchema: examGroupsResponseSchema,
-          temperature: 0.1,
+      const { response: res } = await generateWithFallback(
+        ai,
+        {
+          contents: prompt,
+          config: {
+            responseMimeType: 'application/json',
+            responseSchema: examGroupsResponseSchema,
+            temperature: 0.1,
+          },
         },
-      });
+        'text_extract'
+      );
 
       const parsed = parseJsonSafe<{ suggestedTitle?: string; groups: RawGroupFromAI[] }>(
         res.text
@@ -1027,14 +1058,18 @@ For each item provide:
 - example (1 authentic TOEIC-style business sentence using the word)`;
 
   try {
-    const { response: res } = await generateWithFallback(ai, {
-      contents: prompt,
-      config: {
-        responseMimeType: 'application/json',
-        responseSchema: vocabPackSchema,
-        temperature: 0.6,
+    const { response: res } = await generateWithFallback(
+      ai,
+      {
+        contents: prompt,
+        config: {
+          responseMimeType: 'application/json',
+          responseSchema: vocabPackSchema,
+          temperature: 0.6,
+        },
       },
-    });
+      'vocab'
+    );
 
     const parsed = parseJsonSafe<{
       items: Omit<CoreVocabItem, 'id' | 'topic' | 'isCustom' | 'createdAt'>[];
@@ -1077,14 +1112,18 @@ Include:
 - 3 realistic TOEIC Part 5 quickCheck questions (options A/B/C/D, correct letter, and concise Vietnamese explanation).`;
 
   try {
-    const { response: res } = await generateWithFallback(ai, {
-      contents: prompt,
-      config: {
-        responseMimeType: 'application/json',
-        responseSchema: customLessonSchema,
-        temperature: 0.4,
+    const { response: res } = await generateWithFallback(
+      ai,
+      {
+        contents: prompt,
+        config: {
+          responseMimeType: 'application/json',
+          responseSchema: customLessonSchema,
+          temperature: 0.4,
+        },
       },
-    });
+      'lesson'
+    );
 
     const parsed = parseJsonSafe<{
       title: string;
@@ -1190,14 +1229,18 @@ RAW CONTENT:
 ${cleaned.slice(0, 14000)}`;
 
   try {
-    const { response: res } = await generateWithFallback(ai, {
-      contents: prompt,
-      config: {
-        responseMimeType: 'application/json',
-        responseSchema: vocabPackSchema,
-        temperature: 0.2,
+    const { response: res } = await generateWithFallback(
+      ai,
+      {
+        contents: prompt,
+        config: {
+          responseMimeType: 'application/json',
+          responseSchema: vocabPackSchema,
+          temperature: 0.2,
+        },
       },
-    });
+      'vocab'
+    );
 
     const parsed = parseJsonSafe<{
       items: Omit<CoreVocabItem, 'id' | 'topic' | 'isCustom' | 'createdAt'>[];
@@ -1294,16 +1337,19 @@ export async function explainQuestionWithAI(
   if (!params.forceRefresh) {
     const cached = await getCachedExplanation(params.question.id);
     if (cached) {
+      recordAiCacheHit();
       return { explanation: cached, fromCache: true };
     }
   }
 
   const ai = createClient(apiKey);
+  const economyMode = loadUserSettings().aiEconomyMode;
+  const maxPassageChars = economyMode ? 1600 : 3500;
 
   const passageContext =
     params.passages && params.passages.length > 0
       ? `\nPASSAGE CONTEXT:\n${params.passages
-          .map((p) => `[${p.label}]\n${p.content.slice(0, 3500)}`)
+          .map((p) => `[${p.label}]\n${p.content.slice(0, maxPassageChars)}`)
           .join('\n\n')}`
       : '';
 
@@ -1344,14 +1390,18 @@ YÊU CẦU ĐẦU RA JSON:
 5. paraphrases: Liệt kê 1 đến 3 cặp từ vựng/Paraphrase đắt giá nhất trong câu/bài này (source: từ trong câu hỏi/đáp án, target: từ tương đương trong bài/đồng nghĩa ETS, meaning: nghĩa tiếng Việt).`;
 
   try {
-    const { response: res } = await generateWithFallback(ai, {
-      contents: prompt,
-      config: {
-        responseMimeType: 'application/json',
-        responseSchema: explanationSchema,
-        temperature: 0.25,
+    const { response: res } = await generateWithFallback(
+      ai,
+      {
+        contents: prompt,
+        config: {
+          responseMimeType: 'application/json',
+          responseSchema: explanationSchema,
+          temperature: 0.25,
+        },
       },
-    });
+      'explain'
+    );
 
     const parsed = parseJsonSafe<Omit<AIExplanation, 'cachedAt'>>(res.text);
     const explanation: AIExplanation = {
@@ -1411,22 +1461,26 @@ RULES:
 - Return strictly valid JSON.`;
 
   try {
-    const { response: res } = await generateWithFallback(ai, {
-      contents: [
-        {
-          inlineData: {
-            mimeType: 'audio/wav',
-            data: params.base64Wav,
+    const { response: res } = await generateWithFallback(
+      ai,
+      {
+        contents: [
+          {
+            inlineData: {
+              mimeType: 'audio/wav',
+              data: params.base64Wav,
+            },
           },
+          { text: prompt },
+        ],
+        config: {
+          responseMimeType: 'application/json',
+          responseSchema: audioTranscriptSchema,
+          temperature: 0.1,
         },
-        { text: prompt },
-      ],
-      config: {
-        responseMimeType: 'application/json',
-        responseSchema: audioTranscriptSchema,
-        temperature: 0.1,
       },
-    });
+      'transcript'
+    );
 
     const parsed = parseJsonSafe<{
       lines: {
@@ -1493,14 +1547,18 @@ DESIGN RULES:
 3. Return strictly valid JSON matching the schema.`;
 
   try {
-    const { response: res } = await generateWithFallback(ai, {
-      contents: prompt,
-      config: {
-        responseMimeType: 'application/json',
-        responseSchema: examGroupsResponseSchema,
-        temperature: 0.45,
+    const { response: res } = await generateWithFallback(
+      ai,
+      {
+        contents: prompt,
+        config: {
+          responseMimeType: 'application/json',
+          responseSchema: examGroupsResponseSchema,
+          temperature: 0.45,
+        },
       },
-    });
+      'weakness'
+    );
 
     params.onProgress?.('Đang đóng gói đề vá điểm yếu vào Ngân hàng đề...');
     const parsed = parseJsonSafe<{ suggestedTitle?: string; groups: RawGroupFromAI[] }>(

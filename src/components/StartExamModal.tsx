@@ -4,6 +4,7 @@ import {
   Clock,
   Headphones,
   BookOpen,
+  Lock,
   Play,
   ShieldCheck,
   Sparkles,
@@ -27,6 +28,7 @@ interface StartExamModalProps {
     mode: 'practice' | 'exam';
     selectedParts: ToeicPart[];
     durationMinutes: number;
+    strictListeningExam?: boolean;
   }) => void;
 }
 
@@ -37,6 +39,9 @@ export const StartExamModal: React.FC<StartExamModalProps> = ({
 }) => {
   const [mode, setMode] = useState<'practice' | 'exam'>(
     exam.category === 'practice' ? 'practice' : 'exam'
+  );
+  const [strictListeningExam, setStrictListeningExam] = useState<boolean>(
+    exam.category !== 'practice' && Boolean(exam.audioBlobId)
   );
   const [selectedParts, setSelectedParts] = useState<ToeicPart[]>([...exam.parts]);
   const [customMinutes, setCustomMinutes] = useState<number | null>(null);
@@ -260,6 +265,40 @@ export const StartExamModal: React.FC<StartExamModalProps> = ({
             </div>
           </div>
 
+          {/* Strict Listening Exam Mode toggle (Feature D) */}
+          {mode === 'exam' && selectedParts.some(isListeningPart) && exam.audioBlobId && (
+            <button
+              type="button"
+              onClick={() => setStrictListeningExam((v) => !v)}
+              className={`w-full flex items-start justify-between gap-3 rounded-xl border p-3.5 text-left transition-all ${
+                strictListeningExam
+                  ? 'border-rose-400 bg-rose-50/70 dark:border-rose-700 dark:bg-rose-950/35'
+                  : 'border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/40'
+              }`}
+            >
+              <div className="flex items-start gap-2.5">
+                <Lock
+                  className={`h-4 w-4 mt-0.5 shrink-0 ${
+                    strictListeningExam ? 'text-rose-600 dark:text-rose-400' : 'text-slate-400'
+                  }`}
+                />
+                <div>
+                  <div className="text-xs font-bold text-slate-900 dark:text-white">
+                    Chế độ Nghe thi thật chuẩn ETS (Khóa tua &amp; Tạm dừng MP3)
+                  </div>
+                  <div className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-400 leading-relaxed">
+                    File MP3 chạy liền một mạch tốc độ 1.0x không thể tạm dừng hay tua lùi — rèn áp lực phòng thi thật.
+                  </div>
+                </div>
+              </div>
+              {strictListeningExam ? (
+                <CheckSquare className="h-4 w-4 text-rose-600 dark:text-rose-400 shrink-0 mt-0.5" />
+              ) : (
+                <Square className="h-4 w-4 text-slate-400 shrink-0 mt-0.5" />
+              )}
+            </button>
+          )}
+
           {/* Quick Pre-Part Briefing Preview */}
           <div className="rounded-xl border border-amber-200/80 dark:border-amber-900/50 bg-amber-50/60 dark:bg-amber-950/20 p-3.5 text-xs text-amber-950 dark:text-amber-200">
             <div className="flex items-center gap-1.5 font-semibold mb-1.5">
@@ -287,6 +326,10 @@ export const StartExamModal: React.FC<StartExamModalProps> = ({
                 mode,
                 selectedParts,
                 durationMinutes: effectiveMinutes,
+                strictListeningExam:
+                  mode === 'exam' && selectedParts.some(isListeningPart) && Boolean(exam.audioBlobId)
+                    ? strictListeningExam
+                    : false,
               })
             }
             className="inline-flex items-center gap-2 rounded-xl bg-indigo-600 px-5 py-2 text-sm font-semibold text-white shadow-sm hover:bg-indigo-700 transition-colors"

@@ -898,6 +898,7 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
                   onTranscriptExtracted={handleTranscriptExtracted}
                   onAttachAudioFile={(file) => onAttachAudioToExam(liveExam, file)}
                   onOpenApiKeyModal={onOpenApiKeyModal}
+                  strictExamMode={Boolean(initialSession.strictListeningExam)}
                   keyboardActive={!isPaused && !showShortcuts && !showSubmitConfirm}
                 />
               )}

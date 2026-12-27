@@ -116,6 +116,14 @@ const DEFAULT_SETTINGS: UserSettings = {
   autoRotateAccent: true,
   completedLessonIds: [],
   masteredVocabIds: [],
+  aiEconomyMode: true,
+  dailyAiLimit: 40,
+  reminderEnabled: false,
+  reminderTime: '20:00',
+  supabaseUrl: '',
+  supabaseAnonKey: '',
+  supabaseSyncCode: '',
+  supabaseAutoSync: false,
 };
 
 export function loadUserSettings(): UserSettings {

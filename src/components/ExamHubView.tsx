@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   Award,
   BookOpen,
+  ClipboardCheck,
   Clock,
   FileAudio,
   Headphones,
@@ -13,19 +14,28 @@ import {
   RotateCcw,
   Sparkles,
   Trash2,
+  Zap,
 } from 'lucide-react';
-import type { ActiveSession, ExamAttempt, ExamSet } from '../types/toeic';
+import type { ActiveSession, CoreVocabItem, ExamAttempt, ExamSet } from '../types/toeic';
 import { getMediaBlob } from '../db/storage';
 import { formatDurationClock, isListeningPart } from '../utils/etsScoring';
+import {
+  generateOfflineVocabPart5Exam,
+  generateOfflineWordFamilyExam,
+} from '../utils/offlineDrillGenerator';
+import type { StudioMode } from './ExamImportStudio';
 
 interface ExamHubViewProps {
   exams: ExamSet[];
   activeSession: ActiveSession | null;
   attempts: ExamAttempt[];
+  allVocab: CoreVocabItem[];
+  masteredVocabIds: string[];
   onResumeSession: () => void;
   onDiscardSession: () => void;
   onSelectExamToStart: (exam: ExamSet) => void;
-  onOpenImportStudio: () => void;
+  onStartOfflineDrill: (exam: ExamSet) => Promise<void>;
+  onOpenImportStudio: (initialMode?: StudioMode) => void;
   onDeleteExam: (examId: string) => void;
   onAttachAudioToExam: (exam: ExamSet, audioFile: File) => Promise<void>;
   onOpenTactics: () => void;
@@ -35,9 +45,12 @@ export const ExamHubView: React.FC<ExamHubViewProps> = ({
   exams,
   activeSession,
   attempts,
+  allVocab,
+  masteredVocabIds,
   onResumeSession,
   onDiscardSession,
   onSelectExamToStart,
+  onStartOfflineDrill,
   onOpenImportStudio,
   onDeleteExam,
   onAttachAudioToExam,
@@ -118,11 +131,19 @@ export const ExamHubView: React.FC<ExamHubViewProps> = ({
           <div className="flex flex-wrap gap-2 shrink-0">
             <button
               type="button"
-              onClick={onOpenImportStudio}
+              onClick={() => onOpenImportStudio('answer_sheet')}
+              className="inline-flex items-center gap-2 rounded-xl bg-emerald-400 text-slate-950 hover:bg-emerald-300 px-4 py-2.5 text-xs font-black shadow-sm transition-colors"
+            >
+              <ClipboardCheck className="h-4 w-4" />
+              Mở sách ETS/YBM PDF+MP3 (0 Token)
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenImportStudio('ai')}
               className="inline-flex items-center gap-2 rounded-xl bg-white text-indigo-700 hover:bg-indigo-50 px-4 py-2.5 text-xs font-extrabold shadow-sm transition-colors"
             >
               <Plus className="h-4 w-4" />
-              Tạo đề AI / Nhập PDF, Ảnh, URL
+              Tạo đề AI / Nhập Ảnh, URL
             </button>
             <button
               type="button"
@@ -133,6 +154,50 @@ export const ExamHubView: React.FC<ExamHubViewProps> = ({
               Cẩm nang 800+
             </button>
           </div>
+        </div>
+      </div>
+
+      {/* Feature B: Unlimited 0-Token Offline Drills Bar */}
+      <div className="rounded-2xl border border-emerald-200 dark:border-emerald-900/60 bg-gradient-to-r from-emerald-50/80 via-white to-violet-50/70 dark:from-emerald-950/25 dark:via-slate-900 dark:to-violet-950/25 p-4 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="flex items-start gap-3">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-emerald-600 text-white">
+            <Zap className="h-5 w-5" />
+          </div>
+          <div>
+            <div className="text-xs font-extrabold text-emerald-800 dark:text-emerald-300">
+              Luyện Part 5 không giới hạn — 100% Offline (0 Token AI)
+            </div>
+            <p className="text-xs text-slate-600 dark:text-slate-400">
+              Tự động trộn câu đục lỗ từ kho <b>{allVocab.length} từ vựng ETS</b> và <b>50 họ từ (Danh/Động/Tính/Trạng)</b> kèm giải thích chi tiết sẵn.
+            </p>
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() =>
+              void onStartOfflineDrill(
+                generateOfflineVocabPart5Exam({
+                  allVocab,
+                  onlyUnmastered: true,
+                  masteredIds: masteredVocabIds,
+                  count: 20,
+                })
+              )
+            }
+            className="inline-flex items-center gap-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 px-3.5 py-2 text-xs font-bold text-white shadow-sm"
+          >
+            <Play className="h-3.5 w-3.5 fill-current" />
+            Part 5 Từ vựng (20 câu)
+          </button>
+          <button
+            type="button"
+            onClick={() => void onStartOfflineDrill(generateOfflineWordFamilyExam(20))}
+            className="inline-flex items-center gap-1.5 rounded-xl bg-violet-600 hover:bg-violet-700 px-3.5 py-2 text-xs font-bold text-white shadow-sm"
+          >
+            <Layers className="h-3.5 w-3.5" />
+            Part 5 Họ từ Word Form (20 câu)
+          </button>
         </div>
       </div>
 
@@ -197,11 +262,11 @@ export const ExamHubView: React.FC<ExamHubViewProps> = ({
           </div>
           <button
             type="button"
-            onClick={onOpenImportStudio}
+            onClick={() => onOpenImportStudio('answer_sheet')}
             className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-50 dark:bg-indigo-950/60 border border-indigo-200 dark:border-indigo-800 px-3.5 py-2 text-xs font-bold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100"
           >
             <Plus className="h-3.5 w-3.5" />
-            Thêm đề mới (AI / PDF / Ảnh / URL)
+            Thêm đề mới (Phiếu PDF / AI / Ảnh / URL)
           </button>
         </div>
 
@@ -229,6 +294,11 @@ export const ExamHubView: React.FC<ExamHubViewProps> = ({
                             ? 'Mini Test (ETS)'
                             : 'Practice Drill'}
                       </span>
+                      {exam.isAnswerSheetMode && (
+                        <span className="inline-flex items-center gap-1 rounded-md bg-emerald-100 dark:bg-emerald-950/70 px-2 py-0.5 text-[11px] font-bold text-emerald-700 dark:text-emerald-300">
+                          <ClipboardCheck className="h-3 w-3" /> Phiếu PDF 0-Token
+                        </span>
+                      )}
                       {exam.audioBlobId && !missingAudioExamIds.has(exam.id) && (
                         <span className="inline-flex items-center gap-1 rounded-md bg-sky-50 dark:bg-sky-950/60 px-2 py-0.5 text-[11px] font-semibold text-sky-700 dark:text-sky-300">
                           <FileAudio className="h-3 w-3" /> Có MP3

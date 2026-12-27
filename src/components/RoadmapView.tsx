@@ -2,8 +2,11 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   Award,
+  Bell,
+  BellOff,
   BookOpenCheck,
   CalendarDays,
+  CalendarPlus,
   Check,
   CheckCircle2,
   Clock,
@@ -53,6 +56,12 @@ import {
   ROADMAP_STAGES,
 } from '../utils/roadmapEngine';
 import { generateExamBatch } from '../services/geminiService';
+import {
+  downloadDailyReminderIcs,
+  getNotificationPermission,
+  requestReminderPermission,
+  showStudyNotification,
+} from '../utils/reminderEngine';
 
 interface RoadmapViewProps {
   progress: StudyProgress;
@@ -61,6 +70,9 @@ interface RoadmapViewProps {
   mistakes: MistakeRecord[];
   flashcards: Flashcard[];
   apiKey: string;
+  reminderEnabled: boolean;
+  reminderTime: string;
+  onUpdateReminder: (cfg: { reminderEnabled: boolean; reminderTime: string }) => void;
   onSaveProgress: (next: StudyProgress) => Promise<void>;
   onSelectExamToStart: (exam: ExamSet) => void;
   onStartGeneratedExam: (exam: ExamSet) => Promise<void>;
@@ -79,6 +91,9 @@ export const RoadmapView: React.FC<RoadmapViewProps> = ({
   mistakes,
   flashcards,
   apiKey,
+  reminderEnabled,
+  reminderTime,
+  onUpdateReminder,
   onSaveProgress,
   onSelectExamToStart,
   onStartGeneratedExam,
@@ -97,6 +112,25 @@ export const RoadmapView: React.FC<RoadmapViewProps> = ({
   const [aiBusyMsg, setAiBusyMsg] = useState<string | null>(null);
   const [aiError, setAiError] = useState<string | null>(null);
   const [statusToast, setStatusToast] = useState<string | null>(null);
+  const [notifPermission, setNotifPermission] = useState(() => getNotificationPermission());
+
+  const handleToggleReminder = async () => {
+    if (!reminderEnabled) {
+      const perm = await requestReminderPermission();
+      setNotifPermission(perm);
+      onUpdateReminder({ reminderEnabled: true, reminderTime });
+      if (perm === 'granted') {
+        showToast(`Đã bật nhắc lịch học & ôn SRS lúc ${reminderTime} hằng ngày!`);
+      } else {
+        showToast(
+          'Đã bật nhắc trong app! (Trình duyệt chưa cấp quyền thông báo nền — bạn có thể bấm "Thêm vào Lịch iPhone/Android (.ics)" để báo thức chắc chắn 100%)'
+        );
+      }
+    } else {
+      onUpdateReminder({ reminderEnabled: false, reminderTime });
+      showToast('Đã tắt nhắc lịch hằng ngày.');
+    }
+  };
 
   // Persist daily multi-skill checklist per ISO date
   const [checkedIds, setCheckedIds] = useState<string[]>(() => {
@@ -826,6 +860,90 @@ export const RoadmapView: React.FC<RoadmapViewProps> = ({
               </div>
             );
           })}
+        </div>
+      </div>
+
+      {/* Feature H: Daily SRS & Study Reminder Card */}
+      <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div className="flex items-start gap-3">
+          <div
+            className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
+              reminderEnabled
+                ? 'bg-indigo-100 dark:bg-indigo-950 text-indigo-600 dark:text-indigo-400'
+                : 'bg-slate-100 dark:bg-slate-800 text-slate-400'
+            }`}
+          >
+            {reminderEnabled ? <Bell className="h-5 w-5" /> : <BellOff className="h-5 w-5" />}
+          </div>
+          <div className="space-y-0.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
+                Nhắc lịch ôn thẻ SRS &amp; giữ Streak hằng ngày
+              </h3>
+              <span className="rounded-full bg-slate-100 dark:bg-slate-800 px-2 py-0.5 text-[10px] font-bold text-slate-600 dark:text-slate-300">
+                {notifPermission === 'granted'
+                  ? 'Thông báo trình duyệt: Đã bật'
+                  : notifPermission === 'denied'
+                    ? 'Thông báo bị chặn'
+                    : 'Dùng Lịch .ics cho iPhone/Android'}
+              </span>
+            </div>
+            <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+              Nhận thông báo khi tới giờ học mà bạn còn thẻ SRS đến hạn. Trên <b>iPhone (Safari)</b>, hãy bấm <b>Thêm vào Lịch (.ics)</b> để chuông lịch hệ thống kêu đúng giờ mỗi ngày suốt 90 ngày dù đã đóng trình duyệt!
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <input
+            type="time"
+            value={reminderTime}
+            onChange={(e) =>
+              onUpdateReminder({ reminderEnabled, reminderTime: e.target.value || '20:00' })
+            }
+            aria-label="Giờ nhắc học hằng ngày"
+            className="rounded-xl border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 font-mono text-xs font-bold text-slate-900 dark:text-white"
+          />
+
+          <button
+            type="button"
+            onClick={() => void handleToggleReminder()}
+            className={`inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold transition-colors ${
+              reminderEnabled
+                ? 'bg-emerald-600 text-white hover:bg-emerald-700'
+                : 'bg-indigo-600 text-white hover:bg-indigo-700'
+            }`}
+          >
+            <Bell className="h-3.5 w-3.5" />
+            {reminderEnabled ? 'Đang bật nhắc' : 'Bật nhắc giờ này'}
+          </button>
+
+          {notifPermission === 'granted' && (
+            <button
+              type="button"
+              onClick={() =>
+                void showStudyNotification(
+                  'TOEIC 800+ • Thông báo thử nghiệm',
+                  `Nhắc lịch lúc ${reminderTime} đã hoạt động! Hiện có ${dueSrsCount} thẻ SRS cần ôn.`
+                )
+              }
+              className="rounded-xl border border-slate-200 dark:border-slate-700 px-3 py-2 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100"
+            >
+              Thử báo
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={() => {
+              downloadDailyReminderIcs(reminderTime);
+              showToast(`Đã tải file lịch nhắc hằng ngày lúc ${reminderTime} (.ics) — mở file để thêm vào Lịch iPhone/Android!`);
+            }}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-indigo-200 dark:border-indigo-800 bg-indigo-50 dark:bg-indigo-950/60 px-3.5 py-2 text-xs font-bold text-indigo-700 dark:text-indigo-300 hover:bg-indigo-100"
+          >
+            <CalendarPlus className="h-3.5 w-3.5" />
+            Thêm vào Lịch iPhone/Android (.ics)
+          </button>
         </div>
       </div>
 

@@ -43,7 +43,12 @@ import {
   generateTopicVocabPack,
   scrapeVocabFromUrl,
 } from '../services/geminiService';
+import {
+  generateOfflineVocabPart5Exam,
+  generateOfflineWordFamilyExam,
+} from '../utils/offlineDrillGenerator';
 import { playAudioScript, speakSingleText } from '../utils/ttsEngine';
+import { ShadowingLab } from './ShadowingLab';
 
 interface StudyCenterViewProps {
   apiKey: string;
@@ -729,7 +734,39 @@ export const StudyCenterView: React.FC<StudyCenterViewProps> = ({
               className="inline-flex items-center gap-1.5 rounded-xl bg-sky-600 px-3.5 py-2 text-xs font-bold text-white shadow-sm hover:bg-sky-700"
             >
               <Headphones className="h-4 w-4" />
-              Quiz 10 từ (Nghe đoán nghĩa)
+              Quiz 10 từ (Nghe)
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                const exam = generateOfflineVocabPart5Exam({
+                  allVocab,
+                  topic: vocabTopic,
+                  onlyUnmastered,
+                  masteredIds: masteredVocabIds,
+                  count: 20,
+                });
+                void onStartGeneratedDrill(exam);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-violet-600 px-3.5 py-2 text-xs font-bold text-white shadow-sm hover:bg-violet-700"
+              title="Tự sinh 20 câu đục lỗ Part 5 từ kho 600 từ vựng (100% Offline, 0 Token AI)"
+            >
+              <GraduationCap className="h-4 w-4" />
+              Part 5 Đục lỗ Offline (20 câu • 0 Token)
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                const exam = generateOfflineWordFamilyExam(20);
+                void onStartGeneratedDrill(exam);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-3.5 py-2 text-xs font-bold text-white shadow-sm hover:bg-amber-700"
+              title="Luyện 20 câu phân biệt Danh / Động / Tính / Trạng từ trên 50 họ từ chuẩn ETS (0 Token AI)"
+            >
+              <Layers className="h-4 w-4" />
+              Luyện Họ từ Word Form (20 câu • 0 Token)
             </button>
 
             <button
@@ -744,7 +781,7 @@ export const StudyCenterView: React.FC<StudyCenterViewProps> = ({
               }`}
             >
               <Globe className="h-4 w-4 text-indigo-500" />
-              Cào từ Web / Dán từ tài khoản khác
+              Cào Web / Dán từ
             </button>
 
             <button
@@ -755,7 +792,7 @@ export const StudyCenterView: React.FC<StudyCenterViewProps> = ({
               className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-600 px-3.5 py-2 text-xs font-bold text-white shadow-sm hover:bg-indigo-700"
             >
               <Sparkles className="h-4 w-4" />
-              AI Tạo thêm 25 từ
+              AI Tạo 25 từ
             </button>
           </div>
 
@@ -1709,9 +1746,12 @@ export const StudyCenterView: React.FC<StudyCenterViewProps> = ({
         </div>
       )}
 
-      {/* ==================== PILLAR 3: LISTENING WARM-UP LAB ==================== */}
+      {/* ==================== PILLAR 3: LISTENING WARM-UP & SHADOWING LAB ==================== */}
       {pillar === 'listening' && (
         <div className="space-y-6">
+          {/* Feature G: Shadowing Recorder Lab */}
+          <ShadowingLab />
+
           <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-sm space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>

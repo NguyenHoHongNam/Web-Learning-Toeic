@@ -81,6 +81,8 @@ export interface ExamSet {
   parts: ToeicPart[];
   durationMinutes: number;
   audioBlobId?: string;
+  pdfBlobId?: string;
+  isAnswerSheetMode?: boolean;
   groups: QuestionGroup[];
 }
 
@@ -126,6 +128,7 @@ export interface ActiveSession {
   examTitle: string;
   selectedParts: ToeicPart[];
   mode: 'practice' | 'exam';
+  strictListeningExam?: boolean;
   currentIndex: number;
   answers: Record<string, AnswerOption>;
   strikethroughs: Record<string, AnswerOption[]>;
@@ -211,6 +214,14 @@ export interface UserSettings {
   autoRotateAccent: boolean;
   completedLessonIds: string[];
   masteredVocabIds: string[];
+  aiEconomyMode: boolean;
+  dailyAiLimit: number;
+  reminderEnabled: boolean;
+  reminderTime: string;
+  supabaseUrl: string;
+  supabaseAnonKey: string;
+  supabaseSyncCode: string;
+  supabaseAutoSync: boolean;
 }
 
 export interface QuickCheckQuestion {

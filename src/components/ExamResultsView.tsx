@@ -10,6 +10,7 @@ import {
   Headphones,
   KeyRound,
   Loader2,
+  Mic,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -45,6 +46,7 @@ import { explainQuestionWithAI } from '../services/geminiService';
 import { DictationPracticeBox } from './DictationPracticeBox';
 import { HighlightableMarkdown } from './HighlightableMarkdown';
 import { LocalAudioPlayer } from './LocalAudioPlayer';
+import { ShadowingLab } from './ShadowingLab';
 
 interface ExamResultsViewProps {
   exam: ExamSet;
@@ -85,6 +87,7 @@ export const ExamResultsView: React.FC<ExamResultsViewProps> = ({
   const [explainingIds, setExplainingIds] = useState<Record<string, boolean>>({});
   const [questionErrors, setQuestionErrors] = useState<Record<string, string>>({});
   const [dictationOpenGroupIds, setDictationOpenGroupIds] = useState<Record<string, boolean>>({});
+  const [shadowingOpenIds, setShadowingOpenIds] = useState<Record<string, boolean>>({});
   const [blobImageUrls, setBlobImageUrls] = useState<Record<string, string>>({});
 
   // Sequential AI batch explain state (1.8s delay + Stop button per SPEC!)
@@ -702,6 +705,7 @@ export const ExamResultsView: React.FC<ExamResultsViewProps> = ({
             const imgSrc =
               (group.imageBlobId && blobImageUrls[group.imageBlobId]) || group.imageUrl;
             const isDictOpen = Boolean(dictationOpenGroupIds[question.id]);
+            const isShadowOpen = Boolean(shadowingOpenIds[question.id]);
 
             return (
               <div
@@ -791,19 +795,34 @@ export const ExamResultsView: React.FC<ExamResultsViewProps> = ({
                         <span className="font-bold text-slate-500 dark:text-slate-400">
                           Interactive Transcript (Bấm câu bất kỳ để nghe lại):
                         </span>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setDictationOpenGroupIds((prev) => ({
-                              ...prev,
-                              [question.id]: !prev[question.id],
-                            }))
-                          }
-                          className="inline-flex items-center gap-1 rounded-lg bg-violet-100 dark:bg-violet-950/60 px-2.5 py-1 text-[11px] font-bold text-violet-700 dark:text-violet-300 hover:bg-violet-200"
-                        >
-                          <Headphones className="h-3 w-3" />
-                          {isDictOpen ? 'Ẩn Nghe chép chính tả' : 'Luyện Nghe chép chính tả (Dictation)'}
-                        </button>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setDictationOpenGroupIds((prev) => ({
+                                ...prev,
+                                [question.id]: !prev[question.id],
+                              }))
+                            }
+                            className="inline-flex items-center gap-1 rounded-lg bg-violet-100 dark:bg-violet-950/60 px-2.5 py-1 text-[11px] font-bold text-violet-700 dark:text-violet-300 hover:bg-violet-200"
+                          >
+                            <Headphones className="h-3 w-3" />
+                            {isDictOpen ? 'Ẩn Dictation' : 'Chép chính tả'}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setShadowingOpenIds((prev) => ({
+                                ...prev,
+                                [question.id]: !prev[question.id],
+                              }))
+                            }
+                            className="inline-flex items-center gap-1 rounded-lg bg-sky-100 dark:bg-sky-950/60 px-2.5 py-1 text-[11px] font-bold text-sky-700 dark:text-sky-300 hover:bg-sky-200"
+                          >
+                            <Mic className="h-3 w-3" />
+                            {isShadowOpen ? 'Ẩn Shadowing' : 'Nhại giọng (Thu âm)'}
+                          </button>
+                        </div>
                       </div>
                       {group.audioScript.map((line) => (
                         <button
@@ -833,6 +852,19 @@ export const ExamResultsView: React.FC<ExamResultsViewProps> = ({
                         lines={group.audioScript}
                         onClose={() =>
                           setDictationOpenGroupIds((prev) => ({
+                            ...prev,
+                            [question.id]: false,
+                          }))
+                        }
+                      />
+                    )}
+
+                    {isShadowOpen && (
+                      <ShadowingLab
+                        lines={group.audioScript}
+                        compact
+                        onClose={() =>
+                          setShadowingOpenIds((prev) => ({
                             ...prev,
                             [question.id]: false,
                           }))
