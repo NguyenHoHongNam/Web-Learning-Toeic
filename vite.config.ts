@@ -137,7 +137,9 @@ export default defineConfig({
             id.includes('/src/data/offlinePart7Mastery') ||
             id.includes('\\src\\data\\offlinePart7Mastery') ||
             id.includes('/src/data/listeningMastery') ||
-            id.includes('\\src\\data\\listeningMastery')
+            id.includes('\\src\\data\\listeningMastery') ||
+            id.includes('/src/data/examPlaybook') ||
+            id.includes('\\src\\data\\examPlaybook')
           ) {
             return 'offline-exams-data';
           }
