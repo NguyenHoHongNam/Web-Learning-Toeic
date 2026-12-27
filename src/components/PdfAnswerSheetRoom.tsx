@@ -31,6 +31,7 @@ import {
   isListeningPart,
 } from '../utils/etsScoring';
 import { parseRawAnswerKey } from '../utils/answerKeyParser';
+import { isIosDevice } from '../utils/devicePlatform';
 import {
   clearActiveSession,
   getMediaBlob,
@@ -397,6 +398,7 @@ export const PdfAnswerSheetRoom: React.FC<PdfAnswerSheetRoomProps> = ({
   const hasListening = initialSession.selectedParts.some(isListeningPart);
   const firstListeningGroup =
     activeGroups.find((g) => isListeningPart(g.part)) ?? activeGroups[0];
+  const onIos = useMemo(() => isIosDevice(), []);
 
   const globalTimerTone =
     remainingSeconds <= 180
@@ -430,8 +432,8 @@ export const PdfAnswerSheetRoom: React.FC<PdfAnswerSheetRoomProps> = ({
         }}
       />
 
-      {/* Sticky Top Control Bar */}
-      <div className="sticky top-16 z-30 flex flex-wrap items-center justify-between gap-2.5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md px-4 py-3 shadow-sm">
+      {/* Sticky Top Control Bar (notch-safe on iPhone 11 Pro Max) */}
+      <div className="sticky safe-sticky-exam z-30 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md px-3 sm:px-4 py-2.5 sm:py-3 shadow-sm">
         <div className="flex items-center gap-2.5 min-w-0">
           <button
             type="button"
@@ -589,11 +591,28 @@ export const PdfAnswerSheetRoom: React.FC<PdfAnswerSheetRoomProps> = ({
           </div>
 
           {pdfUrl ? (
-            <iframe
-              src={`${pdfUrl}#view=FitH`}
-              title={pdfFileName}
-              className="w-full h-[74vh] min-h-[520px] bg-slate-100 dark:bg-slate-950"
-            />
+            <div className="flex flex-col">
+              {onIos && (
+                <div className="flex flex-wrap items-center justify-between gap-2 bg-amber-50 dark:bg-amber-950/50 border-b border-amber-200 dark:border-amber-800 px-3.5 py-2.5 text-xs text-amber-900 dark:text-amber-200">
+                  <span className="leading-snug">
+                    <b>Mẹo iPhone Safari:</b> Safari giới hạn cuộn PDF nhiều trang trong khung nhúng — bấm nút bên phải để mở toàn màn hình cuộn mượt &amp; phóng to!
+                  </span>
+                  <a
+                    href={pdfUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-3 py-2 text-xs font-extrabold text-white shadow-sm shrink-0"
+                  >
+                    <ExternalLink className="h-3.5 w-3.5" /> Mở PDF cuộn đủ trang
+                  </a>
+                </div>
+              )}
+              <iframe
+                src={`${pdfUrl}#view=FitH`}
+                title={pdfFileName}
+                className="w-full h-[65dvh] sm:h-[74vh] min-h-[420px] bg-slate-100 dark:bg-slate-950"
+              />
+            </div>
           ) : (
             <div className="flex flex-col items-center justify-center h-[520px] p-8 text-center space-y-3 bg-slate-50/70 dark:bg-slate-950/40">
               <FileText className="h-12 w-12 text-slate-300 dark:text-slate-600" />
@@ -616,7 +635,7 @@ export const PdfAnswerSheetRoom: React.FC<PdfAnswerSheetRoomProps> = ({
 
         {/* RIGHT PANE: ETS Bubble Answer Sheet */}
         <div
-          className={`lg:col-span-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm overflow-hidden flex flex-col max-h-[78vh] ${
+          className={`lg:col-span-5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-sm overflow-hidden flex flex-col max-h-[74dvh] lg:max-h-[78vh] ${
             mobilePane === 'sheet' ? 'flex' : 'hidden lg:flex'
           }`}
         >
@@ -700,8 +719,8 @@ export const PdfAnswerSheetRoom: React.FC<PdfAnswerSheetRoomProps> = ({
                     </span>
                   </div>
 
-                  {/* Circular OMR Bubbles */}
-                  <div className="flex items-center gap-2">
+                  {/* Circular OMR Bubbles (40px thumb-friendly touch targets on iPhone 11 Pro Max) */}
+                  <div className="flex items-center gap-2 sm:gap-2">
                     {opts.map((opt) => {
                       const isSel = chosen === opt;
                       const isStruck = struck.includes(opt);
@@ -744,7 +763,7 @@ export const PdfAnswerSheetRoom: React.FC<PdfAnswerSheetRoomProps> = ({
                             });
                           }}
                           title="Click chọn đáp án • Chuột phải gạch loại trừ"
-                          className={`flex h-8 w-8 items-center justify-center rounded-full border-2 text-xs font-extrabold transition-all ${bubbleCls}`}
+                          className={`flex h-10 w-10 sm:h-8 sm:w-8 items-center justify-center rounded-full border-2 text-xs font-extrabold transition-all active:scale-95 ${bubbleCls}`}
                         >
                           {opt}
                         </button>

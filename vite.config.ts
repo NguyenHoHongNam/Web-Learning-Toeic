@@ -26,7 +26,15 @@ function toeicOfflinePwaPlugin(): Plugin {
         : [];
 
       const precacheUrls = Array.from(
-        new Set(['/', '/index.html', '/manifest.webmanifest', '/icon.svg', ...assetFiles])
+        new Set([
+          '/',
+          '/index.html',
+          '/manifest.webmanifest',
+          '/icon.svg',
+          '/apple-touch-icon.png',
+          '/icon-512.png',
+          ...assetFiles,
+        ])
       );
       const cacheName = `toeic-800-offline-v${Date.now()}`;
 

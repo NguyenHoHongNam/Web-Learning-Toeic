@@ -245,7 +245,22 @@ export const ShadowingLab: React.FC<ShadowingLabProps> = ({
       streamRef.current = stream;
       chunksRef.current = [];
 
-      const recorder = new MediaRecorder(stream);
+      const preferredMimeTypes = [
+        'audio/mp4;codecs=mp4a.40.2',
+        'audio/mp4',
+        'audio/webm;codecs=opus',
+        'audio/webm',
+        'audio/ogg;codecs=opus',
+      ];
+      const supportedMime =
+        typeof MediaRecorder !== 'undefined' &&
+        typeof MediaRecorder.isTypeSupported === 'function'
+          ? preferredMimeTypes.find((m) => MediaRecorder.isTypeSupported(m))
+          : undefined;
+
+      const recorder = supportedMime
+        ? new MediaRecorder(stream, { mimeType: supportedMime })
+        : new MediaRecorder(stream);
       mediaRecorderRef.current = recorder;
 
       recorder.ondataavailable = (ev) => {
@@ -253,9 +268,8 @@ export const ShadowingLab: React.FC<ShadowingLabProps> = ({
       };
       recorder.onstop = () => {
         if (chunksRef.current.length > 0) {
-          const blob = new Blob(chunksRef.current, {
-            type: recorder.mimeType || 'audio/webm',
-          });
+          const finalType = recorder.mimeType || supportedMime || 'audio/mp4';
+          const blob = new Blob(chunksRef.current, { type: finalType });
           setRecordedUrl(URL.createObjectURL(blob));
         }
         stream.getTracks().forEach((t) => t.stop());
@@ -521,7 +535,14 @@ export const ShadowingLab: React.FC<ShadowingLabProps> = ({
       </div>
 
       {recordedUrl && (
-        <audio ref={playbackRef} src={recordedUrl} controls className="w-full h-9" />
+        <audio
+          ref={playbackRef}
+          src={recordedUrl}
+          controls
+          playsInline
+          preload="metadata"
+          className="w-full h-10"
+        />
       )}
 
       {!hasSpeechRec && (

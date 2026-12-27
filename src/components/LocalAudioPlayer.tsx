@@ -376,6 +376,8 @@ export const LocalAudioPlayer: React.FC<LocalAudioPlayerProps> = ({
         <audio
           ref={audioRef}
           src={audioUrl}
+          playsInline
+          preload="metadata"
           onPlay={() => setIsPlaying(true)}
           onPause={() => setIsPlaying(false)}
           onEnded={() => setIsPlaying(false)}
@@ -523,8 +525,8 @@ export const LocalAudioPlayer: React.FC<LocalAudioPlayerProps> = ({
           </div>
         </div>
 
-        {/* Interactive Timeline with A-B Loop Highlight (locked against scrubbing in Strict Exam Mode) */}
-        <div className="relative pt-1 pb-1">
+        {/* Interactive Timeline with A-B Loop Highlight (generous thumb touch target for iPhone) */}
+        <div className="relative py-2.5">
           <div className="relative h-2.5 w-full rounded-full bg-slate-200 dark:bg-slate-700 overflow-hidden">
             {!isStrictLocked && loopAPct !== null && loopBPct !== null && (
               <div
@@ -549,7 +551,7 @@ export const LocalAudioPlayer: React.FC<LocalAudioPlayerProps> = ({
               value={currentTime}
               onChange={(e) => jumpToTime(Number(e.target.value))}
               aria-label="Audio timeline"
-              className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+              className="absolute -inset-y-1 inset-x-0 h-10 w-full cursor-pointer opacity-0"
             />
           )}
         </div>

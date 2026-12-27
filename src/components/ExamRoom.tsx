@@ -737,9 +737,9 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
         : 'bg-slate-100 text-slate-800 border-slate-200 dark:bg-slate-800 dark:text-slate-100 dark:border-slate-700';
 
   return (
-    <div className="space-y-4 pb-8">
-      {/* Top Exam Control Bar */}
-      <div className="sticky top-16 z-30 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md px-4 py-3 shadow-sm">
+    <div className="space-y-4 pb-24 lg:pb-8">
+      {/* Top Exam Control Bar (iPhone notch-safe & compact on 414px) */}
+      <div className="sticky safe-sticky-exam z-30 flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md px-3 sm:px-4 py-2.5 sm:py-3 shadow-sm">
         <div className="flex items-center gap-3 min-w-0">
           <button
             type="button"
@@ -812,15 +812,15 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
             </button>
           )}
 
-          {/* Keyboard Shortcuts button */}
+          {/* Keyboard Shortcuts button (desktop only) */}
           <button
             type="button"
             onClick={() => setShowShortcuts(true)}
-            className="inline-flex items-center gap-1 rounded-xl border border-slate-200 dark:border-slate-700 px-2.5 py-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
+            className="hidden sm:inline-flex items-center gap-1 rounded-xl border border-slate-200 dark:border-slate-700 px-2.5 py-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800"
             title="Phím tắt (?)"
           >
             <Keyboard className="h-3.5 w-3.5" />
-            <span className="hidden sm:inline">Phím tắt</span>
+            <span>Phím tắt</span>
           </button>
 
           {/* Submit Exam button */}
@@ -1346,12 +1346,12 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
                         e.preventDefault();
                         toggleStrikethrough(currentQuestion.id, opt);
                       }}
-                      className={`group relative flex items-center justify-between gap-2 rounded-xl border p-3 transition-all cursor-pointer ${cardStyle}`}
+                      className={`group relative flex min-h-[50px] items-center justify-between gap-2 rounded-xl border p-3.5 sm:p-3 transition-all active:scale-[0.99] cursor-pointer ${cardStyle}`}
                       onClick={() => selectAnswer(opt)}
                     >
                       <div className="flex items-start gap-3 min-w-0 flex-1">
                         <span
-                          className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg text-xs font-bold transition-colors ${
+                          className={`flex h-8 w-8 sm:h-7 sm:w-7 shrink-0 items-center justify-center rounded-lg text-xs font-bold transition-colors ${
                             isPracticeAnswered && isCorrectOption
                               ? 'bg-emerald-600 text-white'
                               : isPracticeAnswered && isSelected && !isCorrectOption
@@ -1364,7 +1364,7 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
                           {opt}
                         </span>
                         <span
-                          className={`text-sm leading-relaxed pt-0.5 ${
+                          className={`text-sm leading-relaxed pt-1 sm:pt-0.5 ${
                             isStruck
                               ? 'line-through text-slate-400 dark:text-slate-500'
                               : hidePart1Text || hidePart2Text
@@ -1389,14 +1389,14 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
                             e.stopPropagation();
                             toggleStrikethrough(currentQuestion.id, opt);
                           }}
-                          className={`rounded-md p-1 transition-opacity ${
+                          className={`rounded-lg p-2 sm:p-1 transition-opacity ${
                             isStruck
                               ? 'opacity-100 text-amber-600 bg-amber-100 dark:bg-amber-950/60'
-                              : 'opacity-0 group-hover:opacity-100 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
+                              : 'opacity-70 sm:opacity-0 sm:group-hover:opacity-100 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800'
                           }`}
-                          title="Gạch bỏ đáp án loại trừ (hoặc click chuột phải)"
+                          title="Gạch bỏ đáp án loại trừ"
                         >
-                          <Strikethrough className="h-3.5 w-3.5" />
+                          <Strikethrough className="h-4 w-4 sm:h-3.5 sm:w-3.5" />
                         </button>
                       </div>
                     </div>
@@ -1662,6 +1662,61 @@ export const ExamRoom: React.FC<ExamRoomProps> = ({
                 })}
               </div>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Fixed Thumb-Friendly Mobile Bottom Bar for Exam Navigation (iPhone 11 Pro Max) */}
+      {!isPaused && (
+        <div className="lg:hidden fixed bottom-0 inset-x-0 z-40 border-t border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-lg safe-pb">
+          <div className="flex items-center justify-between gap-2 px-3.5 py-2.5">
+            <button
+              type="button"
+              disabled={currentIndex === 0}
+              onClick={() => {
+                setCurrentIndex((i) => Math.max(0, i - 1));
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              className="inline-flex h-11 items-center gap-1 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800 px-3.5 text-xs font-bold text-slate-700 dark:text-slate-200 active:scale-95 disabled:opacity-40"
+            >
+              <ArrowLeft className="h-4 w-4" /> Trước
+            </button>
+
+            <button
+              type="button"
+              onClick={() => toggleFlag(currentQuestion.id)}
+              className={`inline-flex h-11 items-center gap-1.5 rounded-xl border px-3 text-xs font-bold active:scale-95 ${
+                isFlagged
+                  ? 'border-amber-400 bg-amber-100 text-amber-900 dark:bg-amber-950/60 dark:text-amber-200'
+                  : 'border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              <Flag className={`h-3.5 w-3.5 ${isFlagged ? 'fill-current' : ''}`} />
+              <span>
+                #{currentQuestion.number} ({currentIndex + 1}/{flatQuestions.length})
+              </span>
+            </button>
+
+            {currentIndex < flatQuestions.length - 1 ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setCurrentIndex((i) => Math.min(flatQuestions.length - 1, i + 1));
+                  window.scrollTo({ top: 0, behavior: 'smooth' });
+                }}
+                className="inline-flex h-11 items-center gap-1 rounded-xl bg-indigo-600 px-4 text-xs font-extrabold text-white shadow-sm active:scale-95"
+              >
+                Tiếp <ArrowRight className="h-4 w-4" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setShowSubmitConfirm(true)}
+                className="inline-flex h-11 items-center gap-1 rounded-xl bg-emerald-600 px-4 text-xs font-extrabold text-white shadow-sm active:scale-95"
+              >
+                <Send className="h-3.5 w-3.5" /> Nộp bài
+              </button>
+            )}
           </div>
         </div>
       )}

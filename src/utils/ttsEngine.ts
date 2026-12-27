@@ -13,6 +13,16 @@ export function isTtsSupported(): boolean {
   return typeof window !== 'undefined' && 'speechSynthesis' in window;
 }
 
+// Pre-warm voices list on iOS Safari (which loads voices asynchronously after first access)
+if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+  window.speechSynthesis.getVoices();
+  if ('onvoiceschanged' in window.speechSynthesis) {
+    window.speechSynthesis.onvoiceschanged = () => {
+      window.speechSynthesis.getVoices();
+    };
+  }
+}
+
 export function getAvailableEnglishVoices(): SpeechSynthesisVoice[] {
   if (!isTtsSupported()) return [];
   const all = window.speechSynthesis.getVoices();
@@ -66,7 +76,10 @@ export function speakSingleText(
   options?: { rate?: number; accent?: AccentType; gender?: 'male' | 'female' }
 ): void {
   if (!isTtsSupported()) return;
-  window.speechSynthesis.cancel();
+  const wasSpeaking = window.speechSynthesis.speaking || window.speechSynthesis.pending;
+  if (wasSpeaking) {
+    window.speechSynthesis.cancel();
+  }
   const utter = new SpeechSynthesisUtterance(text);
   const voice = selectVoiceForLine({
     id: 'single',
@@ -82,6 +95,7 @@ export function speakSingleText(
     utter.lang = 'en-US';
   }
   utter.rate = options?.rate ?? 1.0;
+  // On iOS Safari, calling speak() immediately without cancel when idle keeps gesture activation intact
   window.speechSynthesis.speak(utter);
 }
 

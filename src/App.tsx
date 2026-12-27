@@ -12,6 +12,8 @@ import {
   KeyRound,
   Loader2,
   Moon,
+  Share,
+  Smartphone,
   Sun,
   WifiOff,
   X,
@@ -61,6 +63,7 @@ import { createNewFlashcard } from './utils/srsAlgorithm';
 import { getTodayIsoDate, markTodayCompleted } from './utils/roadmapEngine';
 import { getTodayAiUsage, type DailyAiUsageStats } from './utils/aiQuotaTracker';
 import { checkAndFireDailyReminder } from './utils/reminderEngine';
+import { isIosDevice, isStandalonePwa } from './utils/devicePlatform';
 import { pushBackupToSupabase } from './services/supabaseSyncService';
 import type { StudioMode } from './components/ExamImportStudio';
 import { ExamHubView } from './components/ExamHubView';
@@ -142,7 +145,13 @@ export function App() {
   const [showApiKeyModal, setShowApiKeyModal] = useState(false);
   const [showBackupModal, setShowBackupModal] = useState(false);
   const [showTacticsDrawer, setShowTacticsDrawer] = useState(false);
+  const [showIosInstallGuide, setShowIosInstallGuide] = useState(false);
   const [mistakesInitialSubTab, setMistakesInitialSubTab] = useState<'mistakes' | 'srs'>('mistakes');
+
+  const canShowIosInstallHint = useMemo(
+    () => isIosDevice() && !isStandalonePwa(),
+    []
+  );
 
   // Sync Dark/Light mode with <html class="dark">
   useEffect(() => {
@@ -583,10 +592,10 @@ export function App() {
   const isNearQuota = aiUsage.calls >= Math.round(settings.dailyAiLimit * 0.8);
 
   return (
-    <div className="min-h-screen flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
-      {/* Sticky Top Navbar */}
-      <header className="sticky top-0 z-40 h-16 border-b border-slate-200/80 dark:border-slate-800/80 bg-white/90 dark:bg-slate-900/90 backdrop-blur-md">
-        <div className="mx-auto flex h-full max-w-7xl items-center justify-between gap-2 px-4 sm:px-6">
+    <div className="min-h-[100dvh] flex flex-col bg-slate-50 dark:bg-slate-950 text-slate-900 dark:text-slate-100">
+      {/* Sticky Top Navbar (iPhone 11 Pro Max Notch safe-area aware) */}
+      <header className="sticky top-0 z-40 safe-pt border-b border-slate-200/80 dark:border-slate-800/80 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md">
+        <div className="mx-auto flex h-14 sm:h-16 max-w-7xl items-center justify-between gap-2 px-3.5 sm:px-6">
           {/* Logo */}
           <button
             type="button"
@@ -657,11 +666,23 @@ export function App() {
               <button
                 type="button"
                 onClick={() => void handleInstallPwa()}
-                className="inline-flex items-center gap-1 rounded-xl bg-indigo-600 px-2.5 py-1.5 text-xs font-bold text-white hover:bg-indigo-700"
+                className="inline-flex items-center gap-1 rounded-xl bg-indigo-600 px-2.5 py-2 sm:py-1.5 text-xs font-bold text-white hover:bg-indigo-700"
                 title="Cài ứng dụng lên màn hình chính để dùng Offline mượt hơn"
               >
                 <Download className="h-3.5 w-3.5" />
                 <span className="hidden xl:inline">Cài App</span>
+              </button>
+            )}
+
+            {!installPrompt && canShowIosInstallHint && (
+              <button
+                type="button"
+                onClick={() => setShowIosInstallGuide(true)}
+                className="inline-flex items-center gap-1 rounded-xl bg-indigo-600 px-2.5 py-2 sm:py-1.5 text-xs font-bold text-white hover:bg-indigo-700"
+                title="Hướng dẫn cài lên Màn hình chính iPhone"
+              >
+                <Smartphone className="h-3.5 w-3.5" />
+                <span className="text-[11px]">Cài iPhone</span>
               </button>
             )}
 
@@ -768,8 +789,8 @@ export function App() {
         </div>
       )}
 
-      {/* Main Content Area (extra bottom padding on mobile for fixed bottom nav) */}
-      <main className="mx-auto w-full max-w-7xl flex-1 px-4 sm:px-6 pt-5 pb-24 md:pb-8">
+      {/* Main Content Area (extra bottom padding on mobile for fixed bottom nav + iPhone Home Indicator) */}
+      <main className="mx-auto w-full max-w-7xl flex-1 px-3.5 sm:px-6 pt-4 sm:pt-5 pb-28 md:pb-8">
         {isLoadingDb ? (
           <div className="py-24 text-center text-sm text-slate-500 dark:text-slate-400">
             Đang khởi tạo cơ sở dữ liệu IndexedDB &amp; dữ liệu học tập...
@@ -938,9 +959,9 @@ export function App() {
         )}
       </main>
 
-      {/* Mobile Native-Style Fixed Bottom Navigation Bar */}
+      {/* Mobile Native-Style Fixed Bottom Navigation Bar (iPhone 11 Pro Max Home Indicator safe) */}
       {screen.view !== 'exam_room' && (
-        <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 border-t border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md pb-[env(safe-area-inset-bottom)]">
+        <nav className="md:hidden fixed bottom-0 inset-x-0 z-40 border-t border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-lg safe-pb">
           <div className="grid grid-cols-5 h-16">
             {navItems.map((item) => {
               const isActive = screen.view === 'tab' && activeTab === item.id;
@@ -951,8 +972,9 @@ export function App() {
                   onClick={() => {
                     setScreen({ view: 'tab' });
                     setActiveTab(item.id);
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
                   }}
-                  className={`relative flex flex-col items-center justify-center gap-1 text-[10px] font-bold transition-colors ${
+                  className={`relative flex flex-col items-center justify-center gap-1 text-[10px] font-bold transition-transform active:scale-95 ${
                     isActive
                       ? 'text-indigo-600 dark:text-indigo-400'
                       : 'text-slate-500 dark:text-slate-400'
@@ -1024,17 +1046,88 @@ export function App() {
         </Suspense>
       )}
 
-      {/* Slide-over Cẩm nang 800+ Drawer */}
+      {/* iPhone Safari "Add to Home Screen" Guide Bottom Sheet */}
+      {showIosInstallGuide && (
+        <div
+          className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-slate-950/60 backdrop-blur-sm p-0 sm:p-4"
+          onClick={() => setShowIosInstallGuide(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-t-3xl sm:rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 safe-pb shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-2.5">
+                <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-indigo-600 text-white">
+                  <Smartphone className="h-5 w-5" />
+                </div>
+                <div>
+                  <h3 className="text-base font-extrabold text-slate-900 dark:text-white">
+                    Cài lên Màn hình chính iPhone
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    Chạy toàn màn hình, icon 800+ sắc nét &amp; dùng Offline mượt như app thật!
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowIosInstallGuide(false)}
+                className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <ol className="space-y-3 text-xs sm:text-sm text-slate-700 dark:text-slate-300">
+              <li className="flex items-start gap-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 p-3">
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-indigo-600 text-xs font-bold text-white">
+                  1
+                </span>
+                <span>
+                  Bấm biểu tượng <b>Chia sẻ</b> <Share className="inline h-4 w-4 text-sky-500 mx-0.5" /> ở thanh công cụ dưới cùng của trình duyệt <b>Safari</b>.
+                </span>
+              </li>
+              <li className="flex items-start gap-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 p-3">
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-indigo-600 text-xs font-bold text-white">
+                  2
+                </span>
+                <span>
+                  Cuộn xuống và chọn <b>&ldquo;Thêm vào MH chính&rdquo; (Add to Home Screen)</b>.
+                </span>
+              </li>
+              <li className="flex items-start gap-2.5 rounded-xl bg-slate-50 dark:bg-slate-800/60 p-3">
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-indigo-600 text-xs font-bold text-white">
+                  3
+                </span>
+                <span>
+                  Bấm <b>Thêm (Add)</b> rồi mở biểu tượng <b>TOEIC 800+</b> ngay ngoài màn hình chính iPhone 11 Pro Max!
+                </span>
+              </li>
+            </ol>
+
+            <button
+              type="button"
+              onClick={() => setShowIosInstallGuide(false)}
+              className="w-full rounded-xl bg-indigo-600 py-3 text-xs font-extrabold text-white"
+            >
+              Đã hiểu!
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Slide-over Cẩm nang 800+ Drawer (iPhone Notch + Home Indicator safe) */}
       {showTacticsDrawer && (
         <div
           className="fixed inset-0 z-50 flex justify-end bg-slate-950/50 backdrop-blur-sm"
           onClick={() => setShowTacticsDrawer(false)}
         >
           <div
-            className="h-full w-full max-w-2xl overflow-y-auto bg-slate-50 dark:bg-slate-950 border-l border-slate-200 dark:border-slate-800 shadow-2xl"
+            className="h-full w-full max-w-2xl overflow-y-auto ios-scroll bg-slate-50 dark:bg-slate-950 border-l border-slate-200 dark:border-slate-800 shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="sticky top-0 z-10 flex items-center justify-between border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md px-5 py-4">
+            <div className="sticky top-0 z-10 safe-pt flex items-center justify-between border-b border-slate-200 dark:border-slate-800 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md px-4 sm:px-5 py-3.5">
               <div className="flex items-center gap-2">
                 <BookMarked className="h-5 w-5 text-indigo-600 dark:text-indigo-400" />
                 <h2 className="text-base font-bold text-slate-900 dark:text-white">
@@ -1044,12 +1137,12 @@ export function App() {
               <button
                 type="button"
                 onClick={() => setShowTacticsDrawer(false)}
-                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+                className="rounded-lg p-2 text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
-            <div className="p-5">
+            <div className="p-4 sm:p-5 pb-12 safe-pb">
               <Suspense fallback={<LazyFallback />}>
                 <TacticsView
                   savedFlashcards={flashcards}
