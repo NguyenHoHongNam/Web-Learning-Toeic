@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
+  ArrowRight,
   Award,
   Bell,
   BellOff,
@@ -11,17 +12,21 @@ import {
   CheckCircle2,
   Clock,
   Coffee,
+  FastForward,
   Flame,
   FolderOpen,
+  GraduationCap,
   KeyRound,
   Layers,
   Loader2,
   Play,
+  RotateCcw,
   ShieldCheck,
   Snowflake,
   Sparkles,
   Target,
   TrendingUp,
+  Trophy,
   X,
   Zap,
 } from 'lucide-react';
@@ -39,6 +44,7 @@ import {
   YAxis,
 } from 'recharts';
 import type {
+  CoreVocabItem,
   ExamAttempt,
   ExamSet,
   Flashcard,
@@ -46,15 +52,25 @@ import type {
   StudyProgress,
   ToeicPart,
 } from '../types/toeic';
+import type { StudyDeepLinkTarget } from './StudyCenterView';
+import { GRAMMAR_LESSONS } from '../data/studyCurriculum';
 import { PART_PACING_RULES } from '../utils/etsScoring';
 import {
+  getCompletedDayNumbersMap,
+  getDailyCurriculumAssignment,
   getDailyMultiSkillChecklist,
   getStageForDay,
   getTodayIsoDate,
+  markStudyAheadDayCompleted,
   markTodayCompleted,
   normalizeMonthlyFreezes,
+  resetRoadmapCycle,
   ROADMAP_STAGES,
 } from '../utils/roadmapEngine';
+import {
+  generateOfflineVocabPart5Exam,
+  generateOfflineWordFamilyExam,
+} from '../utils/offlineDrillGenerator';
 import { generateExamBatch } from '../services/geminiService';
 import {
   downloadDailyReminderIcs,
@@ -69,6 +85,9 @@ interface RoadmapViewProps {
   exams: ExamSet[];
   mistakes: MistakeRecord[];
   flashcards: Flashcard[];
+  allVocab: CoreVocabItem[];
+  masteredVocabIds: string[];
+  completedLessonIds: string[];
   apiKey: string;
   reminderEnabled: boolean;
   reminderTime: string;
@@ -78,7 +97,7 @@ interface RoadmapViewProps {
   onStartGeneratedExam: (exam: ExamSet) => Promise<void>;
   onOpenImportStudio: () => void;
   onGoToMistakes: (subTab?: 'mistakes' | 'srs') => void;
-  onGoToStudy: () => void;
+  onGoToStudy: (target?: Omit<StudyDeepLinkTarget, 'nonce'>) => void;
   onOpenApiKeyModal: () => void;
 }
 
@@ -90,6 +109,9 @@ export const RoadmapView: React.FC<RoadmapViewProps> = ({
   exams,
   mistakes,
   flashcards,
+  allVocab,
+  masteredVocabIds,
+  completedLessonIds,
   apiKey,
   reminderEnabled,
   reminderTime,
@@ -109,6 +131,7 @@ export const RoadmapView: React.FC<RoadmapViewProps> = ({
   const [selectedWeekday, setSelectedWeekday] = useState<number>(realWeekday);
   const [showStartModal, setShowStartModal] = useState(false);
   const [showMicroModal, setShowMicroModal] = useState(false);
+  const [confirmResetCycle, setConfirmResetCycle] = useState(false);
   const [aiBusyMsg, setAiBusyMsg] = useState<string | null>(null);
   const [aiError, setAiError] = useState<string | null>(null);
   const [statusToast, setStatusToast] = useState<string | null>(null);
@@ -156,7 +179,18 @@ export const RoadmapView: React.FC<RoadmapViewProps> = ({
   const currentStage = getStageForDay(progress.currentDay);
   const activeTask =
     currentStage.weeklyPlan[selectedWeekday] ?? currentStage.weeklyPlan[1];
+  const dailyAssignment = useMemo(
+    () => getDailyCurriculumAssignment(progress.currentDay),
+    [progress.currentDay]
+  );
   const todayCompletion = progress.completedDays[todayIso];
+  const todayCompletedCount = useMemo(
+    () =>
+      Object.keys(progress.completedDays).filter(
+        (k) => k === todayIso || k.startsWith(`${todayIso}#`)
+      ).length,
+    [progress.completedDays, todayIso]
+  );
   const dueSrsCount = useMemo(
     () => flashcards.filter((c) => c.nextReviewAt <= Date.now()).length,
     [flashcards]
@@ -167,8 +201,8 @@ export const RoadmapView: React.FC<RoadmapViewProps> = ({
   );
 
   const dailyChecklist = useMemo(
-    () => getDailyMultiSkillChecklist(activeTask, dueSrsCount),
-    [activeTask, dueSrsCount]
+    () => getDailyMultiSkillChecklist(activeTask, dailyAssignment, dueSrsCount),
+    [activeTask, dailyAssignment, dueSrsCount]
   );
 
   /* ==================== Chart 1: Official ETS Score Trend (Mini/Full Test ONLY) ==================== */
@@ -244,6 +278,7 @@ export const RoadmapView: React.FC<RoadmapViewProps> = ({
     type: 'full' | 'micro' | 'rest',
     consumeFreeze = false
   ) => {
+    const completedDayNum = progress.currentDay;
     const updated = markTodayCompleted(progress, type, consumeFreeze);
     await onSaveProgress(updated);
     if (consumeFreeze) {
@@ -253,13 +288,58 @@ export const RoadmapView: React.FC<RoadmapViewProps> = ({
     } else if (type === 'micro') {
       showToast('Tuyệt vời! Đã hoàn thành Micro-session 10 phút và giữ vững Streak hôm nay!');
     } else {
-      showToast(`Chúc mừng! Đã hoàn thành Ngày ${progress.currentDay} — Streak: ${updated.streak} ngày!`);
+      showToast(`Chúc mừng! Đã hoàn thành Ngày ${completedDayNum} — Streak: ${updated.streak} ngày!`);
     }
+  };
+
+  const handleStudyAheadComplete = async () => {
+    const finishedDay = progress.currentDay;
+    const updated = markStudyAheadDayCompleted(progress, 'full');
+    await onSaveProgress(updated);
+    setCheckedIds([]);
+    showToast(
+      finishedDay >= 90
+        ? '🎉 Xuất sắc! Bạn đã chinh phục tới Ngày 90 của Lộ trình TOEIC 800+!'
+        : `⚡ Học vượt thành công! Đã chốt xong Ngày ${finishedDay} và mở ngay giáo trình Ngày ${updated.currentDay} (Streak giữ chuẩn 1/ngày).`
+    );
+  };
+
+  const handleJumpToDay = async (day: number) => {
+    const clamped = Math.max(1, Math.min(90, day));
+    if (clamped === progress.currentDay) return;
+    await onSaveProgress({ ...progress, currentDay: clamped });
+    showToast(`Đã chuyển sang xem giáo trình Ngày ${clamped}/90!`);
+  };
+
+  const handleResetCycle = async () => {
+    const next = resetRoadmapCycle(progress);
+    await onSaveProgress(next);
+    setConfirmResetCycle(false);
+    setCheckedIds([]);
+    showToast('Đã mở chu kỳ ôn nước rút 90 ngày mới từ Ngày 1 (giữ nguyên điểm số, từ vựng & thẻ SRS)!');
   };
 
   const handleAdjustCurrentDay = async (delta: number) => {
     const nextDay = Math.max(1, Math.min(90, progress.currentDay + delta));
     await onSaveProgress({ ...progress, currentDay: nextDay });
+  };
+
+  const handleStartOfflineVocabDrill = async () => {
+    const exam = generateOfflineVocabPart5Exam({
+      allVocab,
+      topic: dailyAssignment.vocabTopic,
+      onlyUnmastered: dailyAssignment.vocabMode === 'review_unmastered',
+      masteredIds: masteredVocabIds,
+      count: 20,
+    });
+    setShowStartModal(false);
+    await onStartGeneratedExam(exam);
+  };
+
+  const handleStartOfflineWordFamilyDrill = async () => {
+    const exam = generateOfflineWordFamilyExam(20);
+    setShowStartModal(false);
+    await onStartGeneratedExam(exam);
   };
 
   const handleGenerateTodayAiBatch = async () => {
@@ -337,15 +417,38 @@ export const RoadmapView: React.FC<RoadmapViewProps> = ({
       });
   }, [exams, activeTask.recommendedParts]);
 
-  const completedDayNumbers = useMemo(() => {
-    const map = new Map<number, 'full' | 'micro' | 'rest'>();
-    for (const entry of Object.values(progress.completedDays)) {
-      map.set(entry.dayNumber, entry.type);
-    }
-    return map;
-  }, [progress.completedDays]);
+  const completedDayNumbers = useMemo(
+    () => getCompletedDayNumbersMap(progress),
+    [progress]
+  );
 
-  const pct90 = Math.round((Object.keys(progress.completedDays).length / 90) * 100);
+  const uniqueCompletedCount = completedDayNumbers.size;
+  const pct90 = Math.round((uniqueCompletedCount / 90) * 100);
+  const isCurrentDayCompleted = completedDayNumbers.has(progress.currentDay);
+  const isGraduated90 = uniqueCompletedCount >= 90 || completedDayNumbers.has(90);
+
+  const handleChecklistAction = (
+    actionType?: 'exam' | 'vocab' | 'grammar' | 'listening' | 'srs'
+  ) => {
+    if (actionType === 'exam') {
+      handlePrimaryStartClick();
+    } else if (actionType === 'vocab') {
+      onGoToStudy({
+        pillar: 'vocab',
+        vocabTopic: dailyAssignment.vocabTopic,
+        onlyUnmastered: dailyAssignment.vocabMode === 'review_unmastered',
+      });
+    } else if (actionType === 'grammar') {
+      onGoToStudy({
+        pillar: 'grammar',
+        lessonId: dailyAssignment.grammarLessonId,
+      });
+    } else if (actionType === 'listening') {
+      onGoToStudy({ pillar: 'listening' });
+    } else if (actionType === 'srs') {
+      onGoToMistakes('srs');
+    }
+  };
 
   return (
     <div className="space-y-6 pb-10">
@@ -354,6 +457,98 @@ export const RoadmapView: React.FC<RoadmapViewProps> = ({
         <div className="flex items-center gap-2 rounded-2xl border border-emerald-300 dark:border-emerald-800 bg-emerald-50 dark:bg-emerald-950/50 px-4 py-3 text-xs sm:text-sm font-bold text-emerald-800 dark:text-emerald-200 shadow-sm">
           <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
           <span>{statusToast}</span>
+        </div>
+      )}
+
+      {/* DAY 90 GRADUATION / COMPLETION SUMMARY BANNER */}
+      {isGraduated90 && (
+        <div className="rounded-2xl border-2 border-amber-400/80 dark:border-amber-600/70 bg-gradient-to-br from-amber-50 via-white to-emerald-50 dark:from-amber-950/40 dark:via-slate-900 dark:to-emerald-950/35 p-5 sm:p-6 shadow-md space-y-4">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+            <div className="flex items-start gap-3.5">
+              <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl bg-gradient-to-br from-amber-400 to-orange-500 text-white shadow-md">
+                <Trophy className="h-6 w-6" />
+              </div>
+              <div className="space-y-1">
+                <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 dark:bg-amber-900/60 px-2.5 py-0.5 text-[11px] font-extrabold text-amber-800 dark:text-amber-300">
+                  🎓 CHỨNG NHẬN TỔNG KẾT LỘ TRÌNH 90 NGÀY TOEIC 800+
+                </span>
+                <h2 className="text-xl font-black text-slate-900 dark:text-white">
+                  Chúc mừng bạn đã cán mốc Ngày 90! ({uniqueCompletedCount}/90 ngày hoàn thành)
+                </h2>
+                <p className="text-xs sm:text-sm text-slate-600 dark:text-slate-300">
+                  Bạn đã hoàn tất trọn vẹn chu kỳ 3 giai đoạn xây nền, tăng tốc và thực chiến. Bạn sẵn sàng bước vào phòng thi 200 câu hoặc mở chu kỳ ôn nước rút mới!
+                </p>
+              </div>
+            </div>
+
+            <div className="shrink-0">
+              {!confirmResetCycle ? (
+                <button
+                  type="button"
+                  onClick={() => setConfirmResetCycle(true)}
+                  className="inline-flex items-center gap-1.5 rounded-xl bg-slate-900 dark:bg-indigo-600 hover:bg-slate-800 dark:hover:bg-indigo-700 px-4 py-2.5 text-xs font-extrabold text-white shadow-sm"
+                >
+                  <RotateCcw className="h-4 w-4" />
+                  Bắt đầu Chu kỳ 90 Ngày mới
+                </button>
+              ) : (
+                <div className="flex flex-wrap items-center gap-2 rounded-xl border border-amber-300 dark:border-amber-700 bg-white dark:bg-slate-900 p-2.5">
+                  <span className="text-[11px] font-bold text-slate-700 dark:text-slate-200">
+                    Reset về Ngày 1 (giữ điểm &amp; từ vựng)?
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void handleResetCycle()}
+                    className="rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white"
+                  >
+                    Xác nhận
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmResetCycle(false)}
+                    className="rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1 text-[11px] font-semibold"
+                  >
+                    Hủy
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+            <div className="rounded-xl bg-white/85 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-800 p-3">
+              <div className="text-[11px] text-slate-500">Điểm ETS gần nhất</div>
+              <div className="text-lg font-black text-indigo-700 dark:text-indigo-300">
+                {latestEts ? `${latestEts.Total}/990` : 'Chưa đo'}
+              </div>
+              {latestEts && (
+                <div className="text-[10px] text-slate-500">
+                  L: {latestEts.Listening} • R: {latestEts.Reading}
+                </div>
+              )}
+            </div>
+            <div className="rounded-xl bg-white/85 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-800 p-3">
+              <div className="text-[11px] text-slate-500">Từ vựng đã thuộc</div>
+              <div className="text-lg font-black text-emerald-700 dark:text-emerald-400">
+                {masteredVocabIds.length}/{allVocab.length}
+              </div>
+              <div className="text-[10px] text-slate-500">36 Unit thương mại</div>
+            </div>
+            <div className="rounded-xl bg-white/85 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-800 p-3">
+              <div className="text-[11px] text-slate-500">Ngữ pháp 800+</div>
+              <div className="text-lg font-black text-violet-700 dark:text-violet-300">
+                {completedLessonIds.filter((id) => GRAMMAR_LESSONS.some((g) => g.id === id)).length}/{GRAMMAR_LESSONS.length} bài
+              </div>
+              <div className="text-[10px] text-slate-500">22 chuyên đề cốt lõi</div>
+            </div>
+            <div className="rounded-xl bg-white/85 dark:bg-slate-900/70 border border-slate-200/80 dark:border-slate-800 p-3">
+              <div className="text-[11px] text-slate-500">Tổng câu đã luyện</div>
+              <div className="text-lg font-black text-amber-600 dark:text-amber-400">
+                {totalQuestionsDone} câu
+              </div>
+              <div className="text-[10px] text-slate-500">Streak: {progress.streak} ngày</div>
+            </div>
+          </div>
         </div>
       )}
 
@@ -401,7 +596,7 @@ export const RoadmapView: React.FC<RoadmapViewProps> = ({
               />
             </div>
             <div className="mt-1.5 text-[11px] font-semibold text-indigo-600 dark:text-indigo-400">
-              Giai đoạn {currentStage.stage}/3 • {Object.keys(progress.completedDays).length} ngày hoàn thành
+              Giai đoạn {currentStage.stage}/3 • {uniqueCompletedCount}/90 ngày hoàn thành
             </div>
           </div>
         </div>
@@ -496,18 +691,21 @@ export const RoadmapView: React.FC<RoadmapViewProps> = ({
           <div className="space-y-1.5">
             <div className="flex flex-wrap items-center gap-2">
               <span className="inline-flex items-center gap-1 rounded-full bg-indigo-100 dark:bg-indigo-950/70 px-3 py-0.5 text-xs font-extrabold text-indigo-700 dark:text-indigo-300">
-                Nhiệm vụ hôm nay • {activeTask.weekdayLabel} ({currentStage.name})
+                Ngày {progress.currentDay}/90 • {activeTask.weekdayLabel} ({currentStage.name})
               </span>
               {todayCompletion && (
                 <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 dark:bg-emerald-950/70 px-2.5 py-0.5 text-xs font-bold text-emerald-700 dark:text-emerald-300">
                   <CheckCircle2 className="h-3.5 w-3.5" />
-                  Đã hoàn thành hôm nay (
-                  {todayCompletion.type === 'micro'
-                    ? 'Micro 10p'
-                    : todayCompletion.type === 'rest'
-                      ? 'Phục hồi'
-                      : 'Đủ bài'}
-                  )
+                  Đã giữ Streak hôm nay
+                  {todayCompletedCount > 1
+                    ? ` (Học vượt ${todayCompletedCount} ngày!)`
+                    : ` (${
+                        todayCompletion.type === 'micro'
+                          ? 'Micro 10p'
+                          : todayCompletion.type === 'rest'
+                            ? 'Phục hồi'
+                            : 'Đủ bài'
+                      })`}
                 </span>
               )}
             </div>
@@ -551,56 +749,71 @@ export const RoadmapView: React.FC<RoadmapViewProps> = ({
           </div>
         </div>
 
-        {/* Multi-Skill Daily Checklist (inspired by Google Sheet multi-skill cadence + 800+ roadmap) */}
+        {/* Multi-Skill Daily Checklist with Exact Daily Unit & Grammar Deep Links */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
           {dailyChecklist.map((item) => {
             const checked = checkedIds.includes(item.id);
             return (
-              <button
+              <div
                 key={item.id}
-                type="button"
-                onClick={() =>
-                  setCheckedIds((prev) =>
-                    prev.includes(item.id)
-                      ? prev.filter((id) => id !== item.id)
-                      : [...prev, item.id]
-                  )
-                }
-                className={`flex items-start gap-3 rounded-xl border p-3.5 text-left transition-all ${
+                className={`flex items-start justify-between gap-2.5 rounded-xl border p-3.5 transition-all ${
                   checked
                     ? 'border-emerald-300 dark:border-emerald-800 bg-emerald-50/70 dark:bg-emerald-950/25'
                     : 'border-slate-200 dark:border-slate-800 bg-slate-50/60 dark:bg-slate-800/35 hover:border-indigo-300'
                 }`}
               >
-                <span
-                  className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md border transition-colors ${
-                    checked
-                      ? 'border-emerald-600 bg-emerald-600 text-white'
-                      : 'border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900'
-                  }`}
+                <button
+                  type="button"
+                  onClick={() =>
+                    setCheckedIds((prev) =>
+                      prev.includes(item.id)
+                        ? prev.filter((id) => id !== item.id)
+                        : [...prev, item.id]
+                    )
+                  }
+                  className="flex flex-1 items-start gap-3 text-left min-w-0"
                 >
-                  {checked && <Check className="h-3.5 w-3.5" />}
-                </span>
-                <div className="min-w-0">
-                  <div
-                    className={`text-xs font-bold ${
+                  <span
+                    className={`mt-0.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md border transition-colors ${
                       checked
-                        ? 'line-through text-emerald-800 dark:text-emerald-300'
-                        : 'text-slate-900 dark:text-white'
+                        ? 'border-emerald-600 bg-emerald-600 text-white'
+                        : 'border-slate-300 dark:border-slate-600 bg-white dark:bg-slate-900'
                     }`}
                   >
-                    {item.label}
+                    {checked && <Check className="h-3.5 w-3.5" />}
+                  </span>
+                  <div className="min-w-0">
+                    <div
+                      className={`text-xs font-bold ${
+                        checked
+                          ? 'line-through text-emerald-800 dark:text-emerald-300'
+                          : 'text-slate-900 dark:text-white'
+                      }`}
+                    >
+                      {item.label}
+                    </div>
+                    <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
+                      {item.sublabel}
+                    </div>
                   </div>
-                  <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 leading-snug">
-                    {item.sublabel}
-                  </div>
-                </div>
-              </button>
+                </button>
+
+                {item.actionType && item.actionLabel && (
+                  <button
+                    type="button"
+                    onClick={() => handleChecklistAction(item.actionType)}
+                    className="shrink-0 inline-flex items-center gap-1 rounded-lg bg-indigo-100 dark:bg-indigo-950/70 hover:bg-indigo-200 dark:hover:bg-indigo-900 px-2.5 py-1.5 text-[11px] font-extrabold text-indigo-700 dark:text-indigo-300 transition-colors"
+                  >
+                    {item.actionLabel}
+                    <ArrowRight className="h-3 w-3" />
+                  </button>
+                )}
+              </div>
             );
           })}
         </div>
 
-        {/* Primary Action Buttons */}
+        {/* Primary Action Buttons + Study Ahead ("Học vượt") */}
         <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-slate-100 dark:border-slate-800">
           <div className="flex flex-wrap items-center gap-2">
             <button
@@ -618,7 +831,7 @@ export const RoadmapView: React.FC<RoadmapViewProps> = ({
               className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 dark:border-amber-700 bg-amber-50 dark:bg-amber-950/40 px-4 py-2.5 text-xs font-bold text-amber-900 dark:text-amber-200 hover:bg-amber-100 transition-colors"
             >
               <Zap className="h-4 w-4 text-amber-500" />
-              Hôm nay bận (Micro-session 10 phút)
+              Hôm nay bận (Micro 10p)
             </button>
 
             {activeTask.isRestDay && !todayCompletion && (
@@ -633,7 +846,7 @@ export const RoadmapView: React.FC<RoadmapViewProps> = ({
             )}
           </div>
 
-          {!todayCompletion && (
+          {!todayCompletion ? (
             <button
               type="button"
               onClick={() => void handleCompleteToday('full', false)}
@@ -642,7 +855,17 @@ export const RoadmapView: React.FC<RoadmapViewProps> = ({
               <ShieldCheck className="h-4 w-4" />
               Đánh dấu Hoàn thành Ngày {progress.currentDay}
             </button>
-          )}
+          ) : uniqueCompletedCount < 90 && !isCurrentDayCompleted ? (
+            <button
+              type="button"
+              onClick={() => void handleStudyAheadComplete()}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-gradient-to-r from-violet-600 to-indigo-600 hover:from-violet-700 hover:to-indigo-700 px-4 py-2.5 text-xs font-extrabold text-white shadow-sm"
+              title="Bạn đã xong bài hôm nay! Bấm để chốt luôn Ngày tiếp theo (học vượt), tự mở Unit & Bài ngữ pháp mới"
+            >
+              <FastForward className="h-4 w-4" />
+              Học vượt: Chốt xong Ngày {progress.currentDay}
+            </button>
+          ) : null}
         </div>
       </div>
 
@@ -954,12 +1177,17 @@ export const RoadmapView: React.FC<RoadmapViewProps> = ({
         </div>
       </div>
 
-      {/* 90-Day Visual Tracker Grid */}
+      {/* 90-Day Visual Tracker Grid (Clickable to jump / study ahead!) */}
       <div className="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-5 shadow-sm space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
-            Bản đồ 90 ngày kiên trì
-          </h3>
+          <div>
+            <h3 className="text-sm font-extrabold text-slate-900 dark:text-white">
+              Bản đồ 90 ngày kiên trì ({uniqueCompletedCount}/90 ngày)
+            </h3>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400">
+              Bấm vào bất kỳ ô Ngày 1–90 nào để xem hoặc học vượt giáo trình (Unit + Ngữ pháp) của ngày đó.
+            </p>
+          </div>
           <div className="flex flex-wrap items-center gap-3 text-[11px] text-slate-500">
             <span className="inline-flex items-center gap-1">
               <span className="h-3 w-3 rounded bg-emerald-500" /> Đủ bài
@@ -971,25 +1199,28 @@ export const RoadmapView: React.FC<RoadmapViewProps> = ({
               <span className="h-3 w-3 rounded bg-sky-400" /> Phục hồi / Freeze
             </span>
             <span className="inline-flex items-center gap-1">
-              <span className="h-3 w-3 rounded ring-2 ring-indigo-600" /> Ngày hiện tại
+              <span className="h-3 w-3 rounded ring-2 ring-indigo-600" /> Đang chọn
             </span>
           </div>
         </div>
         <div className="grid grid-cols-10 sm:grid-cols-[repeat(15,minmax(0,1fr))] md:grid-cols-[repeat(18,minmax(0,1fr))] gap-1.5">
           {Array.from({ length: 90 }, (_, idx) => {
             const d = idx + 1;
-            const status = completedDayNumbers.get(d);
+            const entry = completedDayNumbers.get(d);
+            const status = entry?.type;
             const isCur = d === progress.currentDay;
             let cls =
-              'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400';
-            if (status === 'full') cls = 'bg-emerald-500 text-white font-bold';
-            else if (status === 'micro') cls = 'bg-amber-400 text-amber-950 font-bold';
-            else if (status === 'rest') cls = 'bg-sky-400 text-white font-bold';
+              'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 hover:bg-indigo-100 dark:hover:bg-indigo-950/60';
+            if (status === 'full') cls = 'bg-emerald-500 text-white font-bold hover:bg-emerald-600';
+            else if (status === 'micro') cls = 'bg-amber-400 text-amber-950 font-bold hover:bg-amber-500';
+            else if (status === 'rest') cls = 'bg-sky-400 text-white font-bold hover:bg-sky-500';
 
             return (
-              <div
+              <button
                 key={d}
-                className={`flex h-7 items-center justify-center rounded-md text-[10px] font-mono ${cls} ${
+                type="button"
+                onClick={() => void handleJumpToDay(d)}
+                className={`flex h-7 items-center justify-center rounded-md text-[10px] font-mono transition-all ${cls} ${
                   isCur ? 'ring-2 ring-indigo-600 ring-offset-1 dark:ring-offset-slate-900' : ''
                 }`}
                 title={`Ngày ${d} — ${
@@ -1000,12 +1231,12 @@ export const RoadmapView: React.FC<RoadmapViewProps> = ({
                       : status === 'rest'
                         ? 'Nghỉ phục hồi / Đóng băng'
                         : isCur
-                          ? 'Hôm nay'
-                          : 'Chưa học'
+                          ? 'Đang học'
+                          : 'Bấm để nhảy tới ngày này'
                 }`}
               >
                 {d}
-              </div>
+              </button>
             );
           })}
         </div>
@@ -1111,16 +1342,45 @@ export const RoadmapView: React.FC<RoadmapViewProps> = ({
               </div>
             </div>
 
-            {/* Option 2: AI Generate Batch 15-20 Questions */}
+            {/* Option 2: Zero-Token Offline Drills (Vocab Cloze + Word Families) */}
+            <div className="rounded-xl border border-violet-200 dark:border-violet-900/60 bg-violet-50/40 dark:bg-violet-950/20 p-4 space-y-2.5">
+              <div className="flex items-center gap-1.5 text-xs font-extrabold text-violet-800 dark:text-violet-300">
+                <GraduationCap className="h-4 w-4" />
+                Cách 2 (100% Offline • 0 Token AI): Tự sinh đề Part 5 ngay lập tức
+              </div>
+              <p className="text-[11px] text-slate-600 dark:text-slate-400">
+                Không tốn hạn mức Gemini API — luyện ngay đúng Unit hôm nay (<b>Unit {dailyAssignment.vocabUnitIndex}</b>) hoặc 50 họ từ chuẩn ETS:
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => void handleStartOfflineVocabDrill()}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-violet-600 hover:bg-violet-700 px-3 py-2 text-xs font-bold text-white"
+                >
+                  <Zap className="h-3.5 w-3.5" />
+                  20 câu Part 5 Unit {dailyAssignment.vocabUnitIndex} (0 Token)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleStartOfflineWordFamilyDrill()}
+                  className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 px-3 py-2 text-xs font-bold text-white"
+                >
+                  <Layers className="h-3.5 w-3.5" />
+                  20 câu Họ từ Word Form (0 Token)
+                </button>
+              </div>
+            </div>
+
+            {/* Option 3: AI Generate Batch 15-20 Questions */}
             {activeTask.aiBatchPart && (
               <div className="rounded-xl border border-indigo-200 dark:border-indigo-900/60 bg-indigo-50/40 dark:bg-indigo-950/20 p-4 flex flex-wrap items-center justify-between gap-3">
                 <div className="max-w-sm">
                   <div className="flex items-center gap-1.5 text-xs font-extrabold text-indigo-800 dark:text-indigo-300">
                     <Sparkles className="h-4 w-4" />
-                    Cách 2: AI Sinh đề mới ngay (Batch {activeTask.aiBatchCount ?? 15} câu)
+                    Cách 3: AI Sinh đề mới ngay (Batch {activeTask.aiBatchCount ?? 15} câu)
                   </div>
                   <p className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5">
-                    Gemini 2.5 Flash soạn ngay bộ {activeTask.aiBatchCount ?? 15} câu Part{' '}
+                    Gemini AI soạn ngay bộ {activeTask.aiBatchCount ?? 15} câu Part{' '}
                     {activeTask.aiBatchPart} chuẩn format ETS kèm lời giải &amp; audio script (nếu là Listening).
                   </p>
                 </div>
@@ -1210,16 +1470,20 @@ export const RoadmapView: React.FC<RoadmapViewProps> = ({
                 type="button"
                 onClick={() => {
                   setShowMicroModal(false);
-                  onGoToStudy();
+                  onGoToStudy({
+                    pillar: 'vocab',
+                    vocabTopic: dailyAssignment.vocabTopic,
+                    onlyUnmastered: dailyAssignment.vocabMode === 'review_unmastered',
+                  });
                 }}
                 className="w-full flex items-center justify-between rounded-xl border border-slate-200 dark:border-slate-700 p-3.5 text-left hover:border-indigo-400 transition-colors"
               >
                 <div>
                   <div className="text-xs font-bold text-slate-900 dark:text-white">
-                    3. Quiz 10 từ vựng Nghe/Đọc (~4 phút)
+                    3. Quiz 10 từ vựng Unit {dailyAssignment.vocabUnitIndex} (~4 phút)
                   </div>
                   <div className="text-[11px] text-slate-500">
-                    Vào Trung tâm học làm nhanh 1 lượt Quiz 10 từ.
+                    Vào thẳng {dailyAssignment.vocabTopic} làm 1 lượt Quiz Đọc/Nghe.
                   </div>
                 </div>
                 <BookOpenCheck className="h-4 w-4 text-emerald-600 shrink-0" />

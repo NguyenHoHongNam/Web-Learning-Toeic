@@ -68,7 +68,7 @@ import { pushBackupToSupabase } from './services/supabaseSyncService';
 import type { StudioMode } from './components/ExamImportStudio';
 import { ExamHubView } from './components/ExamHubView';
 import { StartExamModal } from './components/StartExamModal';
-import { StudyCenterView } from './components/StudyCenterView';
+import { StudyCenterView, type StudyDeepLinkTarget } from './components/StudyCenterView';
 import { ApiKeyModal } from './components/ApiKeyModal';
 
 // Feature C: Code-split heavy views via React.lazy for fast mobile loading
@@ -147,6 +147,7 @@ export function App() {
   const [showTacticsDrawer, setShowTacticsDrawer] = useState(false);
   const [showIosInstallGuide, setShowIosInstallGuide] = useState(false);
   const [mistakesInitialSubTab, setMistakesInitialSubTab] = useState<'mistakes' | 'srs'>('mistakes');
+  const [studyDeepLink, setStudyDeepLink] = useState<StudyDeepLinkTarget | null>(null);
 
   const canShowIosInstallHint = useMemo(
     () => isIosDevice() && !isStandalonePwa(),
@@ -856,6 +857,7 @@ export function App() {
               <StudyCenterView
                 apiKey={settings.apiKey}
                 onOpenApiKeyModal={() => setShowApiKeyModal(true)}
+                deepLinkTarget={studyDeepLink}
                 completedLessonIds={settings.completedLessonIds}
                 onToggleLessonCompleted={handleToggleLessonCompleted}
                 masteredVocabIds={settings.masteredVocabIds}
@@ -916,6 +918,9 @@ export function App() {
                 exams={exams}
                 mistakes={mistakes}
                 flashcards={flashcards}
+                allVocab={allVocab}
+                masteredVocabIds={settings.masteredVocabIds}
+                completedLessonIds={settings.completedLessonIds}
                 apiKey={settings.apiKey}
                 reminderEnabled={settings.reminderEnabled}
                 reminderTime={settings.reminderTime}
@@ -936,7 +941,12 @@ export function App() {
                   setMistakesInitialSubTab(sub ?? 'mistakes');
                   setActiveTab('mistakes');
                 }}
-                onGoToStudy={() => setActiveTab('study')}
+                onGoToStudy={(target) => {
+                  if (target) {
+                    setStudyDeepLink({ ...target, nonce: Date.now() });
+                  }
+                  setActiveTab('study');
+                }}
                 onOpenApiKeyModal={() => setShowApiKeyModal(true)}
               />
             ) : (

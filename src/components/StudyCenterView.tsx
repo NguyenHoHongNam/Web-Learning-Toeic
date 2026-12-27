@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertCircle,
   AlertTriangle,
@@ -52,9 +52,18 @@ import {
 import { playAudioScript, speakSingleText } from '../utils/ttsEngine';
 import { ShadowingLab } from './ShadowingLab';
 
+export interface StudyDeepLinkTarget {
+  pillar: 'grammar' | 'vocab' | 'listening';
+  vocabTopic?: string;
+  onlyUnmastered?: boolean;
+  lessonId?: string;
+  nonce: number;
+}
+
 interface StudyCenterViewProps {
   apiKey: string;
   onOpenApiKeyModal: () => void;
+  deepLinkTarget?: StudyDeepLinkTarget | null;
   completedLessonIds: string[];
   onToggleLessonCompleted: (lessonId: string) => void;
   masteredVocabIds: string[];
@@ -97,6 +106,7 @@ const PAGE_SIZE = 25;
 export const StudyCenterView: React.FC<StudyCenterViewProps> = ({
   apiKey,
   onOpenApiKeyModal,
+  deepLinkTarget,
   completedLessonIds,
   onToggleLessonCompleted,
   masteredVocabIds,
@@ -159,6 +169,26 @@ export const StudyCenterView: React.FC<StudyCenterViewProps> = ({
   const [part34TrapFilter, setPart34TrapFilter] = useState<
     'all' | 'Paraphrase Nghe–Đọc' | 'Bẫy Biểu đồ (Graphic)' | 'Đổi ý / Sửa thông tin'
   >('all');
+
+  useEffect(() => {
+    if (!deepLinkTarget) return;
+    setPillar(deepLinkTarget.pillar);
+    if (deepLinkTarget.pillar === 'vocab') {
+      if (deepLinkTarget.vocabTopic) {
+        setVocabTopic(deepLinkTarget.vocabTopic);
+        setVocabPage(1);
+      }
+      if (typeof deepLinkTarget.onlyUnmastered === 'boolean') {
+        setOnlyUnmastered(deepLinkTarget.onlyUnmastered);
+      }
+      setVocabSearch('');
+    } else if (deepLinkTarget.pillar === 'grammar') {
+      if (deepLinkTarget.lessonId) {
+        setActiveLessonId(deepLinkTarget.lessonId);
+        setLessonLevelFilter('Tất cả');
+      }
+    }
+  }, [deepLinkTarget]);
 
   const allLessons = useMemo(
     () => [
