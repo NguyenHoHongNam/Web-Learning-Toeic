@@ -11,18 +11,28 @@ const LAST_SYNC_TS_KEY = 'toeic_800_last_cloud_sync_at_v1';
 
 export const SUPABASE_SETUP_SQL = `-- Chạy 1 lần trong Supabase Dashboard -> SQL Editor:
 create table if not exists public.toeic_sync_vault (
-  vault_id text primary key,
+  vault_id text primary key check (char_length(vault_id) >= 16 and char_length(vault_id) <= 128),
   payload jsonb not null,
   updated_at bigint not null
 );
 
 alter table public.toeic_sync_vault enable row level security;
 
-create policy "Allow sync by personal vault_id"
-  on public.toeic_sync_vault
-  for all
-  using (true)
-  with check (true);`;
+grant usage on schema public to anon, authenticated;
+grant select, insert, update on public.toeic_sync_vault to anon, authenticated;
+
+create policy "Vault owner can select own row"
+  on public.toeic_sync_vault for select to anon, authenticated
+  using (vault_id = nullif(coalesce((select current_setting('request.headers', true)), '{}')::jsonb ->> 'x-vault-id', ''));
+
+create policy "Vault owner can insert own row"
+  on public.toeic_sync_vault for insert to anon, authenticated
+  with check (vault_id = nullif(coalesce((select current_setting('request.headers', true)), '{}')::jsonb ->> 'x-vault-id', ''));
+
+create policy "Vault owner can update own row"
+  on public.toeic_sync_vault for update to anon, authenticated
+  using (vault_id = nullif(coalesce((select current_setting('request.headers', true)), '{}')::jsonb ->> 'x-vault-id', ''))
+  with check (vault_id = nullif(coalesce((select current_setting('request.headers', true)), '{}')::jsonb ->> 'x-vault-id', ''));`;
 
 export function getLastCloudSyncAt(): number | null {
   try {
@@ -69,12 +79,18 @@ async function deriveVaultId(syncCode: string): Promise<string> {
   return `v1_fb_${(h >>> 0).toString(16)}_${cleaned.length}`;
 }
 
-function buildHeaders(anonKey: string): HeadersInit {
-  return {
-    apikey: anonKey.trim(),
-    Authorization: `Bearer ${anonKey.trim()}`,
+function buildHeaders(anonKey: string, vaultId: string): Record<string, string> {
+  const key = anonKey.trim();
+  const headers: Record<string, string> = {
+    apikey: key,
     'Content-Type': 'application/json',
+    'x-vault-id': vaultId,
   };
+  // Only attach Authorization Bearer for legacy JWT anon keys; modern sb_publishable_ keys use apikey header directly
+  if (!key.startsWith('sb_')) {
+    headers.Authorization = `Bearer ${key}`;
+  }
+  return headers;
 }
 
 function validateConfig(cfg: SupabaseSyncConfig): { baseUrl: string; anonKey: string } {
@@ -103,7 +119,7 @@ export async function testSupabaseSyncConnection(
       `${baseUrl}/rest/v1/toeic_sync_vault?vault_id=eq.${encodeURIComponent(
         vaultId
       )}&select=vault_id,updated_at`,
-      { headers: buildHeaders(anonKey) }
+      { headers: buildHeaders(anonKey, vaultId) }
     );
 
     if (!res.ok) {
@@ -169,7 +185,7 @@ export async function pushBackupToSupabase(
   const res = await fetch(`${baseUrl}/rest/v1/toeic_sync_vault?on_conflict=vault_id`, {
     method: 'POST',
     headers: {
-      ...buildHeaders(anonKey),
+      ...buildHeaders(anonKey, vaultId),
       Prefer: 'resolution=merge-duplicates,return=minimal',
     },
     body: bodyStr,
@@ -197,7 +213,7 @@ export async function pullBackupFromSupabase(
     `${baseUrl}/rest/v1/toeic_sync_vault?vault_id=eq.${encodeURIComponent(
       vaultId
     )}&select=payload,updated_at`,
-    { headers: buildHeaders(anonKey) }
+    { headers: buildHeaders(anonKey, vaultId) }
   );
 
   if (!res.ok) {
