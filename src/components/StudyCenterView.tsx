@@ -1438,7 +1438,13 @@ export const StudyCenterView: React.FC<StudyCenterViewProps> = ({
                       : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200'
                   }`}
                 >
-                  {lvl === 'Tất cả' ? `Tất cả (${allLessons.length})` : lvl.split(' ')[0]}
+                  {lvl === 'Tất cả'
+                    ? `Tất cả (${allLessons.length})`
+                    : lvl === 'Nền tảng (500–650)'
+                      ? 'Nền tảng'
+                      : lvl === 'Tăng tốc (650–750)'
+                        ? 'Tăng tốc'
+                        : '800+'}
                 </button>
               ))}
             </div>

@@ -744,17 +744,18 @@ export const RoadmapView: React.FC<RoadmapViewProps> = ({
             <ResponsiveContainer width="100%" height="100%">
               <BarChart
                 data={partBenchmarkData}
-                margin={{ top: 10, right: 16, left: -12, bottom: 0 }}
+                margin={{ top: 10, right: 4, left: -16, bottom: 4 }}
               >
                 <CartesianGrid strokeDasharray="3 3" stroke="#94a3b8" opacity={0.25} />
                 <XAxis dataKey="part" tick={{ fontSize: 11 }} />
-                <YAxis yAxisId="left" domain={[0, 100]} tick={{ fontSize: 11 }} unit="%" />
+                <YAxis yAxisId="left" domain={[0, 100]} tick={{ fontSize: 10 }} unit="%" width={38} />
                 <YAxis
                   yAxisId="right"
                   orientation="right"
                   domain={[0, 90]}
-                  tick={{ fontSize: 11 }}
+                  tick={{ fontSize: 10 }}
                   unit="s"
+                  width={34}
                 />
                 <Tooltip
                   contentStyle={{
@@ -763,25 +764,31 @@ export const RoadmapView: React.FC<RoadmapViewProps> = ({
                     borderColor: '#cbd5e1',
                   }}
                 />
-                <Legend wrapperStyle={{ fontSize: 11 }} />
+                <Legend
+                  wrapperStyle={{
+                    fontSize: 10,
+                    paddingTop: 6,
+                    lineHeight: '16px',
+                  }}
+                />
                 <Bar
                   yAxisId="left"
                   dataKey="accuracy"
-                  name="Chính xác (%)"
+                  name="Đúng (%)"
                   fill="#6366f1"
                   radius={[6, 6, 0, 0]}
                 />
                 <Bar
                   yAxisId="right"
                   dataKey="avgSeconds"
-                  name="Tốc độ TB (giây)"
+                  name="TB (giây)"
                   fill="#f59e0b"
                   radius={[6, 6, 0, 0]}
                 />
                 <Bar
                   yAxisId="right"
                   dataKey="targetSeconds"
-                  name="Mốc 800+ (giây)"
+                  name="Chuẩn 800+ (s)"
                   fill="#10b981"
                   opacity={0.4}
                   radius={[6, 6, 0, 0]}
